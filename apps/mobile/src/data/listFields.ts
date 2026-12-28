@@ -32,7 +32,7 @@ const MEMBER_STATUSES = ['missed_punch', 'late', 'absent', 'working', 'on_break'
 const PRIORITIES = ['urgent', 'high', 'normal', 'low'] as const;
 const TASK_STATUSES = ['todo', 'in_progress', 'blocked', 'done'] as const;
 const DAY_TYPES = ['ordinary', 'rest_day', 'special', 'special_rest_day', 'regular_holiday', 'regular_holiday_rest_day'] as const;
-const PAYROLL_FLAGS = ['timesheet_not_approved', 'unapproved_overtime', 'missed_punch'] as const;
+const PAYROLL_FLAGS = ['time_review', 'timesheet_not_approved', 'unapproved_overtime', 'missed_punch'] as const;
 const NOTIFICATION_KINDS = ['approval_needed', 'request_decided', 'timesheet_due', 'missed_punch', 'payroll_ready'] as const;
 
 type Payload = ApprovalItem['payload'];

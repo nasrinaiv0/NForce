@@ -1,3 +1,4 @@
+import { Invitations } from '@/components/Invitations';
 import { useState } from 'react';
 
 import { AuthField, AuthLayout } from '@/components/AuthLayout';
@@ -56,6 +57,7 @@ export default function CreateWorkspaceScreen() {
         </>
       }
     >
+      <Invitations />
       <AuthField label={i18n.t('auth.orgName')} value={name} onChangeText={setName} placeholder="Northwind Logistics" autoComplete="organization" />
       <AuthField label={i18n.t('auth.jobTitle')} value={title} onChangeText={setTitle} placeholder={i18n.t('auth.jobTitlePlaceholder')} />
       <AuthField label={i18n.t('auth.timeZone')} value={timeZone} onChangeText={setTimeZone} autoCapitalize="none" placeholder="Asia/Manila" />

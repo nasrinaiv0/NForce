@@ -1,3 +1,4 @@
+import { Invitations } from '@/components/Invitations';
 import { router } from 'expo-router';
 import { useMemo } from 'react';
 import { StyleSheet, View } from 'react-native';
@@ -37,6 +38,7 @@ export default function PeopleScreen() {
   return (
     <Screen onRefresh={() => directory.refetch()} maxWidth={1320}>
       {canAdd && <Button title={i18n.t('people.form.add')} icon="add" onPress={() => router.push('/employee-form')} style={{ alignSelf: 'flex-start' }} />}
+      {canAdd && session.data && <Invitations org={session.data.organization.id} />}
       <ListControls
         state={list}
         searchPlaceholder={i18n.t('people.search')}

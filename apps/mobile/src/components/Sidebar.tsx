@@ -1,10 +1,11 @@
-import type { ModuleId } from '@nforce/core';
+import { hasTeamTab } from '@/data/workforce';
 import { router, usePathname, type Href } from 'expo-router';
 import { Image, ScrollView, StyleSheet, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
-import { useApprovals, useAttendance, useNotifications, useSession } from '@/data/queries';
-import { useTheme } from '@/design/theme';
+import { useNotifications, useSession } from '@/data/queries';
+import { usePendingCount } from '@/data/workforceQueries';
+import { useResponsive } from '@/hooks/useResponsive';
 import { useI18n, type MessageKey } from '@/i18n';
 import { setPreference, usePreference } from '@/state/preferences';
 import { Avatar } from './Display';
@@ -12,163 +13,154 @@ import { Icon, type IconName } from './Icon';
 import { Text } from './Text';
 import { Touchable } from './Touchable';
 
-interface NavItem {
-  readonly href: Href;
-  readonly match: string;
-  readonly label: MessageKey;
-  readonly icon: IconName;
-  readonly badge?: number;
+interface Link {
+  path: string;
+  label: MessageKey;
+  icon: IconName;
+  count?: number;
 }
 
-const MODULE_NAV: Partial<Record<ModuleId, Omit<NavItem, 'badge'>>> = {
-  attendance: { href: '/more/attendance', match: '/more/attendance', label: 'module.attendance', icon: 'attendance' },
-  team: { href: '/more/team', match: '/more/team', label: 'module.team', icon: 'team' },
-  approvals: { href: '/more/approvals', match: '/more/approvals', label: 'module.approvals', icon: 'approvals' },
-  timesheets: { href: '/more/timesheets', match: '/more/timesheets', label: 'module.timesheets', icon: 'timesheets' },
-  timeoff: { href: '/more/timeoff', match: '/more/timeoff', label: 'module.timeoff', icon: 'timeoff' },
-  people: { href: '/more/people', match: '/more/people', label: 'module.people', icon: 'people' },
-  payroll: { href: '/more/payroll', match: '/more/payroll', label: 'module.payroll', icon: 'payroll' },
-  reports: { href: '/more/reports', match: '/more/reports', label: 'module.reports', icon: 'reports' },
-  crm: { href: '/more/crm', match: '/more/crm', label: 'module.crm', icon: 'crm' },
-  admin: { href: '/more/admin', match: '/more/admin', label: 'module.admin', icon: 'admin' },
-};
-
-/**
- * Desktop / large-screen navigation (web and Android tablets). Expanded
- * sidebar or icon-only rail, chosen by the user in Customize.
- */
+/** Keep frequently used destinations visible. The full role-aware directory is under More. */
 export function Sidebar() {
-  const t = useTheme();
-  const { t: tr } = useI18n();
+  const { t } = useI18n();
+  const { windowClass } = useResponsive();
   const insets = useSafeAreaInsets();
   const pathname = usePathname();
-  const mode = usePreference('sidebar');
-  const rail = mode === 'rail';
-  const session = useSession();
-  const canApprove = session.data?.modules.includes('approvals') ?? false;
-  const approvals = useApprovals(canApprove);
-  const attendance = useAttendance();
-  const pending = (approvals.data ?? []).filter((a) => a.canDecide).length;
-  const notifications = useNotifications();
-  const unread = (notifications.data ?? []).filter((n) => !n.read).length;
+  const compact = windowClass === 'medium';
+  const rail = usePreference('sidebar') === 'rail' || compact;
+  const demo = usePreference('backend') === 'demo';
+  const { data: session } = useSession();
+  const canApprove = session?.modules.includes('approvals') === true;
+  const pending = usePendingCount(canApprove);
+  const unread = useNotifications().data?.filter((n) => !n.read).length ?? 0;
 
-  const main: NavItem[] = [
-    { href: '/home', match: '/home', label: 'tabs.home', icon: 'home' },
-    { href: '/work', match: '/work', label: 'tabs.work', icon: 'work' },
-    { href: '/clock', match: '/clock', label: 'tabs.clock', icon: 'clock' },
-    { href: '/schedule', match: '/schedule', label: 'tabs.schedule', icon: 'schedule' },
+  const main: Link[] = [
+    { path: '/home', label: 'tabs.home', icon: 'home' },
+    { path: '/work', label: 'tabs.work', icon: 'work' },
+    { path: '/schedule', label: 'tabs.schedule', icon: 'schedule' },
   ];
-  const modules: NavItem[] = (session.data?.modules ?? []).flatMap((m) => {
-    const item = MODULE_NAV[m];
-    return item === undefined ? [] : [{ ...item, ...(m === 'approvals' && pending > 0 ? { badge: pending } : {}) }];
-  });
-  const footer: NavItem[] = [
-    { href: '/more/notifications', match: '/more/notifications', label: 'notify.title', icon: 'bell', ...(unread > 0 ? { badge: unread } : {}) },
-    { href: '/more/customize', match: '/more/customize', label: 'customize.title', icon: 'palette' },
-    { href: '/more', match: '/more', label: 'tabs.more', icon: 'settings' },
+  if (hasTeamTab(session?.role)) main.splice(1, 0, { path: '/my-team', label: 'desk.team', icon: 'team' });
+  const time: Link[] = [
+    { path: '/clock', label: 'tabs.clock', icon: 'clock' },
+    { path: '/more/timesheets', label: 'module.timesheets', icon: 'timesheets' },
+    { path: '/more/timeoff', label: 'module.timeoff', icon: 'timeoff' },
   ];
-  const isActive = (item: NavItem) => (item.match === '/more' ? pathname === '/more' : pathname.startsWith(item.match));
-  const status = attendance.data?.status ?? 'off';
-  const statusColor = status === 'working' ? t.colors.success : status === 'on_break' ? t.colors.warning : t.colors.textTertiary;
+  const review: Link[] = [];
+  if (canApprove) review.push({ path: '/more/approvals', label: 'module.approvals', icon: 'approvals', count: pending });
+  review.push({ path: '/more/payroll-audits', label: 'desk.audits', icon: 'calendarCheck' });
+  if (session?.modules.includes('payroll')) review.push({ path: '/more/payroll', label: 'module.payroll', icon: 'payroll' });
 
-  const renderItem = (item: NavItem) => {
-    const active = isActive(item);
-    const label = tr(item.label);
+  const secondary =
+    pathname.startsWith('/more') &&
+    !['/more/notifications', ...time.map((l) => l.path), ...review.map((l) => l.path)].includes(pathname);
+  const renderItem = (l: Link) => {
+    const selected =
+      l.path === pathname || (l.path === '/my-team' && pathname.startsWith('/my-team/')) || (l.path === '/more' && secondary);
+    const label = t(l.label);
+    const color = selected ? '#FFFFFF' : '#C3D1DF';
     return (
       <Touchable
-        key={item.match}
-        onPress={() => router.navigate(item.href)}
+        key={l.path}
+        onPress={() => router.navigate(l.path as Href)}
         feedback="highlight"
         accessibilityRole="link"
-        accessibilityState={{ selected: active }}
-        accessibilityLabel={item.badge !== undefined ? `${label}, ${item.badge}` : label}
-        style={[
-          styles.item,
-          rail && styles.itemRail,
-          { borderRadius: t.flavor === 'ios' ? 10 : 999 },
-          active && { backgroundColor: t.flavor === 'ios' ? t.colors.primaryContainer : t.colors.tonal },
-        ]}
+        accessibilityState={{ selected }}
+        accessibilityLabel={l.count ? label + ', ' + l.count : label}
+        style={[styles.item, rail && styles.rail, selected && styles.selected]}
       >
-        <Icon name={item.icon} size={20} color={active ? (t.flavor === 'ios' ? t.colors.primary : t.colors.onTonal) : t.colors.textSecondary} weight={active ? 'semibold' : 'regular'} />
+        <Icon name={l.icon} size={20} color={selected ? '#90EFDB' : color} weight={selected ? 'semibold' : 'regular'} />
         {!rail && (
-          <Text variant="subhead" weight={active ? '600' : '500'} style={{ flex: 1, color: active ? (t.flavor === 'ios' ? t.colors.primary : t.colors.onTonal) : t.colors.text }} numberOfLines={1}>
+          <Text variant="subhead" weight={selected ? '700' : '500'} style={{ flex: 1, color, fontSize: 14 }}>
             {label}
           </Text>
         )}
-        {item.badge !== undefined && (
-          <View style={[styles.badge, rail && styles.badgeRail, { backgroundColor: t.colors.danger }]}>
-            <Text variant="caption" weight="700" style={{ color: '#FFFFFF', fontSize: 11, lineHeight: 14 }}>
-              {item.badge}
+        {l.count ? (
+          <View style={[styles.badge, rail && styles.badgeRail]}>
+            <Text variant="caption" weight="700" style={{ color: '#0B3440', fontSize: 11 }}>
+              {l.count}
             </Text>
           </View>
-        )}
+        ) : null}
       </Touchable>
     );
   };
-
+  const section = (title: MessageKey, items: Link[]) => (
+    <View style={{ gap: 3 }}>
+      {!rail ? (
+        <Text variant="caption" weight="700" style={styles.section}>
+          {t(title).toUpperCase()}
+        </Text>
+      ) : (
+        <View style={styles.rule} />
+      )}
+      {items.map(renderItem)}
+    </View>
+  );
   return (
     <View
-      accessibilityRole="menu"
-      style={[
-        styles.root,
-        { width: rail ? 80 : 264, backgroundColor: t.flavor === 'ios' ? t.colors.surface : t.colors.background, borderRightColor: t.colors.separator, paddingTop: insets.top + 12, paddingBottom: insets.bottom + 12 },
-      ]}
+      role="navigation"
+      style={[styles.root, { width: rail ? 76 : 236, paddingTop: insets.top + 14, paddingBottom: insets.bottom + 12 }]}
     >
-      <View style={[styles.brand, rail && { justifyContent: 'center' }]}>
-        <Image source={require('../../assets/brand/logo.png')} style={styles.logo} resizeMode="contain" accessibilityLabel="NForce" />
+      <View style={[styles.brand, rail && styles.rail]}>
+        {(!rail || compact) && (
+          <View style={styles.mark}>
+            <Image
+              source={require('../../assets/brand/logo.png')}
+              style={styles.logo}
+              resizeMode="contain"
+              accessibilityLabel="NForce"
+            />
+          </View>
+        )}
         {!rail && (
           <View style={{ flex: 1 }}>
-            <Text variant="headline" weight="700">
+            <Text variant="title2" weight="700" style={{ color: '#FCFFFF', letterSpacing: -0.8 }}>
               NForce
             </Text>
-            <Text variant="caption" color="textSecondary" numberOfLines={1}>
-              {session.data?.organization.name ?? ''}
+            <Text variant="caption" style={{ color: '#ADBFCE' }} numberOfLines={1}>
+              {session?.organization.name}
             </Text>
           </View>
         )}
-        <Touchable
-          onPress={() => setPreference('sidebar', rail ? 'expanded' : 'rail')}
-          feedback="highlight"
-          accessibilityLabel={tr(rail ? 'customize.sidebar.expanded' : 'customize.sidebar.rail')}
-          style={[styles.collapse, rail && { position: 'absolute', right: -14, top: 42, backgroundColor: t.colors.surfaceRaised, borderColor: t.colors.separator, borderWidth: 1 }]}
-        >
-          <Icon name="sidebar" size={16} color={t.colors.textSecondary} />
-        </Touchable>
-      </View>
-
-      <ScrollView style={{ flex: 1 }} contentContainerStyle={{ gap: 2, paddingHorizontal: 12 }}>
-        {main.map(renderItem)}
-        {modules.length > 0 && (
-          <Text variant="caption" weight="700" color="textTertiary" style={[styles.section, rail && { textAlign: 'center' }]}>
-            {rail ? '•••' : tr('more.workspace').toUpperCase()}
-          </Text>
+        {!compact && (
+          <Touchable
+            accessibilityLabel={t(rail ? 'customize.sidebar.expanded' : 'customize.sidebar.rail')}
+            style={styles.collapse}
+            hitSlop={6}
+            onPress={() => setPreference('sidebar', rail ? 'expanded' : 'rail')}
+          >
+            <Icon name="sidebar" size={18} color="#B1C5D6" />
+          </Touchable>
         )}
-        {modules.map(renderItem)}
+      </View>
+      <ScrollView style={{ flex: 1 }} contentContainerStyle={{ paddingHorizontal: 12, paddingBottom: 16, gap: 14 }}>
+        {section('desk.workspace', main)}
+        {section('desk.time', time)}
+        {section('desk.review', review)}
       </ScrollView>
-
-      <View style={{ gap: 2, paddingHorizontal: 12 }}>{footer.map(renderItem)}</View>
-
-      {session.data !== undefined && (
+      <View style={{ paddingHorizontal: 12, gap: 3 }}>
+        {renderItem({ path: '/more/notifications', label: 'notify.title', icon: 'bell', count: unread })}
+        {renderItem({ path: '/more', label: 'tabs.more', icon: 'more' })}
+      </View>
+      {session && (
         <Touchable
-          onPress={() => router.navigate('/clock')}
+          onPress={() => router.navigate('/more/settings' as Href)}
           feedback="highlight"
-          accessibilityLabel={`${session.data.user.name}, ${tr(`clock.${status}`)}`}
-          style={[styles.user, rail && { justifyContent: 'center' }, { borderTopColor: t.colors.separator }]}
+          accessibilityLabel={session.user.name + ', ' + t('more.preferences')}
+          style={[styles.user, rail && styles.rail]}
         >
-          <View>
-            <Avatar initials={session.data.user.initials} hue={session.data.user.hue} size={36} />
-            <View style={[styles.presence, { backgroundColor: statusColor, borderColor: t.colors.surface }]} />
-          </View>
+          <Avatar initials={session.user.initials} hue={session.user.hue} size={34} />
           {!rail && (
-            <View style={{ flex: 1 }}>
-              <Text variant="subhead" weight="600" numberOfLines={1}>
-                {session.data.user.name}
+            <View style={{ flex: 1, gap: 2 }}>
+              <Text variant="subhead" weight="600" numberOfLines={1} style={{ color: '#FFF' }}>
+                {session.user.name}
               </Text>
-              <Text variant="caption" color="textSecondary" numberOfLines={1}>
-                {tr(`role.${session.data.role}`)} · {tr(`clock.${status}`)}
+              <Text variant="caption" style={{ color: '#AFC4D4' }}>
+                {[t(`role.${session.role}`), demo ? t('desk.demo') : null].filter(Boolean).join(' · ')}
               </Text>
             </View>
           )}
+          {!rail && <Icon name="settings" size={17} color="#B1C5D6" />}
         </Touchable>
       )}
     </View>
@@ -176,15 +168,42 @@ export function Sidebar() {
 }
 
 const styles = StyleSheet.create({
-  root: { borderRightWidth: StyleSheet.hairlineWidth, gap: 8 },
-  brand: { flexDirection: 'row', alignItems: 'center', gap: 10, paddingHorizontal: 16, paddingBottom: 12 },
-  logo: { width: 36, height: 36 },
-  collapse: { width: 28, height: 28, borderRadius: 14, alignItems: 'center', justifyContent: 'center' },
-  section: { paddingHorizontal: 12, paddingTop: 16, paddingBottom: 6, letterSpacing: 0.6 },
-  item: { flexDirection: 'row', alignItems: 'center', gap: 12, minHeight: 40, paddingHorizontal: 12 },
-  itemRail: { justifyContent: 'center', paddingHorizontal: 0, minHeight: 44 },
-  badge: { minWidth: 20, height: 20, borderRadius: 10, paddingHorizontal: 6, alignItems: 'center', justifyContent: 'center' },
-  badgeRail: { position: 'absolute', top: 2, right: 6 },
-  user: { flexDirection: 'row', alignItems: 'center', gap: 10, paddingHorizontal: 16, paddingTop: 12, borderTopWidth: StyleSheet.hairlineWidth },
-  presence: { position: 'absolute', right: -1, bottom: -1, width: 12, height: 12, borderRadius: 6, borderWidth: 2 },
+  root: { backgroundColor: '#102336', gap: 12 },
+  brand: { minHeight: 54, flexDirection: 'row', alignItems: 'center', gap: 10, paddingHorizontal: 18 },
+  mark: { height: 38, width: 38, borderRadius: 10, backgroundColor: '#F9FCFF', alignItems: 'center', justifyContent: 'center' },
+  logo: { width: 31, height: 31 },
+  collapse: { height: 36, width: 32, alignItems: 'center', justifyContent: 'center' },
+  section: { color: '#90A9BC', letterSpacing: 1.35, paddingHorizontal: 13, paddingTop: 10, paddingBottom: 6, fontSize: 10 },
+  rule: { height: 1, marginHorizontal: 6, marginBottom: 8, backgroundColor: '#294051' },
+  item: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 13,
+    minHeight: 44,
+    borderRadius: 9,
+    paddingVertical: 8,
+    paddingHorizontal: 13,
+  },
+  selected: { backgroundColor: '#214655' },
+  badge: {
+    minWidth: 21,
+    minHeight: 20,
+    borderRadius: 6,
+    paddingHorizontal: 6,
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: '#8DE3CF',
+  },
+  badgeRail: { position: 'absolute', top: 0, right: 0 },
+  user: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    paddingHorizontal: 18,
+    paddingTop: 16,
+    paddingBottom: 4,
+    gap: 10,
+    borderTopColor: '#2A4255',
+    borderTopWidth: 1,
+  },
+  rail: { justifyContent: 'center', paddingHorizontal: 0 },
 });

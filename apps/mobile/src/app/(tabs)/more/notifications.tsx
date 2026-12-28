@@ -29,8 +29,13 @@ function message(n: NotificationItem, i18n: I18n, tz: string): string {
   const p = n.params;
   switch (n.kind) {
     case 'approval_needed':
-      return i18n.plural('notify.approvals', Number(p['count'] ?? 0));
+      return i18n.plural('notify.approvals', Number(p['count'] ?? 1));
     case 'request_decided':
+      if (!p['by']) {
+        const subject = p['kind']==='adjustment'?i18n.t('desk.adjustment'):p['kind']==='audit'?i18n.t('desk.audits'):
+          p['kind']==='release'?i18n.t('audit.released'):i18n.t(`approvals.kind.${(p['kind']??'leave') as 'leave'}`);
+        return subject + ' · ' + i18n.t(p['status']==='returned'?'approvals.status.returned':p['status']==='approved'?'approvals.approved':'desk.completed');
+      }
       return i18n.t(p['status'] === 'approved' ? 'notify.approved' : 'notify.returned', { kind: i18n.t(`approvals.kind.${(p['kind'] ?? 'leave') as 'leave'}`), name: p['by'] ?? '' });
     case 'timesheet_due':
       return i18n.t('notify.timesheetDue', { period: i18n.date((p['period'] ?? '2026-01-01') as never, { month: 'short', day: 'numeric' }) });

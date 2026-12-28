@@ -1,3 +1,4 @@
+import { hasTeamTab } from '@/data/workforce';
 import type { AndroidSymbol } from 'expo-symbols';
 import { NativeTabs } from 'expo-router/native-tabs';
 import { Tabs } from 'expo-router/tabs';
@@ -6,13 +7,14 @@ import type { SFSymbol } from 'sf-symbols-typescript';
 
 import { Icon, type IconName } from '@/components/Icon';
 import { Sidebar } from '@/components/Sidebar';
-import { useApprovals, useSession } from '@/data/queries';
+import { usePendingCount } from '@/data/workforceQueries';
+import { useSession } from '@/data/queries';
 import { useTheme } from '@/design/theme';
 import { useResponsive } from '@/hooks/useResponsive';
 import { useI18n, type MessageKey } from '@/i18n';
 
 interface TabSpec {
-  readonly name: 'home' | 'work' | 'clock' | 'schedule' | 'more';
+  readonly name: 'home' | 'my-team' | 'work' | 'clock' | 'schedule' | 'more';
   readonly label: MessageKey;
   readonly icon: IconName;
   readonly sf: { default: SFSymbol; selected: SFSymbol };
@@ -21,6 +23,7 @@ interface TabSpec {
 
 const TABS: readonly TabSpec[] = [
   { name: 'home', label: 'tabs.home', icon: 'home', sf: { default: 'house', selected: 'house.fill' }, md: 'home' },
+  { name: 'my-team', label:'desk.team', icon:'team', sf:{default:'person.3',selected:'person.3.fill'}, md:'groups' },
   { name: 'work', label: 'tabs.work', icon: 'work', sf: { default: 'checklist', selected: 'checklist.checked' }, md: 'task_alt' },
   { name: 'clock', label: 'tabs.clock', icon: 'clock', sf: { default: 'clock', selected: 'clock.fill' }, md: 'schedule' },
   { name: 'schedule', label: 'tabs.schedule', icon: 'schedule', sf: { default: 'calendar', selected: 'calendar' }, md: 'calendar_month' },
@@ -31,8 +34,7 @@ const TABS: readonly TabSpec[] = [
 function usePendingApprovals(): number {
   const session = useSession();
   const canApprove = session.data?.modules.includes('approvals') ?? false;
-  const approvals = useApprovals(canApprove);
-  return canApprove ? (approvals.data ?? []).filter((a) => a.canDecide).length : 0;
+  return usePendingCount(canApprove);
 }
 
 /**
@@ -61,6 +63,8 @@ function DeviceTabs() {
   const t = useTheme();
   const { t: tr } = useI18n();
   const pending = usePendingApprovals();
+  const team = hasTeamTab(useSession().data?.role);
+  const hidden = team?'work':'my-team';
   return (
     <NativeTabs
       tintColor={t.colors.primary}
@@ -70,7 +74,7 @@ function DeviceTabs() {
       sidebarAdaptable
     >
       {TABS.map((tab) => (
-        <NativeTabs.Trigger key={tab.name} name={tab.name}>
+        <NativeTabs.Trigger key={tab.name} name={tab.name} hidden={tab.name===hidden}>
           <NativeTabs.Trigger.Icon sf={tab.sf} md={tab.md} />
           <NativeTabs.Trigger.Label>{tr(tab.label)}</NativeTabs.Trigger.Label>
           {tab.name === 'more' && pending > 0 && <NativeTabs.Trigger.Badge>{String(pending)}</NativeTabs.Trigger.Badge>}
@@ -84,6 +88,8 @@ function WebTabs() {
   const t = useTheme();
   const { t: tr } = useI18n();
   const pending = usePendingApprovals();
+  const team = hasTeamTab(useSession().data?.role);
+  const hidden = team?'work':'my-team';
   const android = t.flavor === 'android';
   return (
     <Tabs
@@ -107,6 +113,7 @@ function WebTabs() {
           key={tab.name}
           name={tab.name}
           options={{
+            ...(tab.name===hidden ? {href:null}:{}),
             title: tr(tab.label),
             tabBarBadge: tab.name === 'more' && pending > 0 ? pending : undefined,
             tabBarIcon: ({ color, focused }) =>

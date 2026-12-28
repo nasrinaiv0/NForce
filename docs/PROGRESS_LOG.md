@@ -394,3 +394,149 @@ User-approved upload of the original 566-line, 25,561-byte UTF-8 NForce enterpri
 - Pre-commit validation: checked current open/unmerged PR head and branch; reviewed existing policy for conflicting exemptions; verified original roadmap is preserved by append-only construction and all three changes are documentation-only. Runtime tests not applicable to this edit; fresh exact-head CI and Vercel status to be checked after push. No independent reviewer has signed off.
 - Security and privacy: no credentials or employee records included; no operational changes or remote migrations. Rollback, if authorized, is a documented revert; preserve prior progress history.
 - Remaining work: implement per-commit documentation validation and required protected-branch checks only upon separate authorization. No new PR, merge, paid provisioning or production change.
+
+## 2026-12-28 03:28 UTC — Workforce redesign, intended scope
+
+Codex working at the owner's request on `redesign/manager-workspace`, parent `62767d25322b55a8fc9c74e6b740686d133c8e0c` (consolidated P1.5, follows #26). No new PR. **Planned**. This entry precedes implementation. The request includes the missing items identified in the repository review. See [the design and acceptance criteria](architecture/manager-workspace.md). Implementation evidence, file inventory and limitations will follow in an append-only entry.
+
+The design spans workforce, HR, work management, payroll review, identity, operations and platform safeguards. Keep changes on this candidate, test with synthetic tenants and local exports, use additive migrations and preserve verified accounting boundaries. Do not send external messages, apply remote migrations, certify statutory coverage, merge branches or activate production. Owners for subsequent acceptance are the app, database, payroll, security and operations leads.
+
+## 2026-12-28 21:21 UTC — Manager workspace and critical workflow fixes
+
+**Contributor and scope** OpenAI Codex on local branch `redesign/manager-workspace`, parent `62767d25322b55a8fc9c74e6b740686d133c8e0c`. User-requested redesign, P0 operational safeguards and P1.5 integration. No new PR or issue number. The [design and runbook](architecture/manager-workspace.md) and [23-item gap register](release/workspace-backlog.csv) record requirements, behavior and dependencies. This entry covers a staged candidate with local evidence. No remote migrations, GitHub push, merge, hosted deployment, payment, external notification or sign-off.
+
+**Implementation and acceptance**
+
+- Reorganized navigation and home, combined the approval queues in sortable tables, moved actions into record details and added date, employee, manager, team, department, status and context-specific filters. The My team tab uses an active reporting chain. Employee details include weekly shifts, time and completed findings under distinct permissions. Work assignment, reassignment and schedule publication have separate access checks.
+- Added authenticated operational week and adjustment functions. A Supervisor submits, any in-chain Manager can approve or return and an in-chain Manager can apply directly. Preserved original punches and restricted self-service, transfers, locked weeks, replay and conflicts. Unresolved changes block the relevant payroll path. Added employee clock-out requests and defensive validation of overnight clock-outs. Roster-aware leave honors half shifts.
+- Added protected employee data, invitation lifecycle, atomic transfers, aggregate executive attendance, directory pagination, scoped reads, bounded cache refresh, persistent notices and recovery form handling. Web uses memory-only sessions. Native links use the configured app scheme and PKCE. No dependency or lockfile changes.
+- Completion and publication of eligible prior payroll are separate. Findings are controlled values. Managers get no employee salary, private notes or release authority from reporting access. Payroll access and the independent checker remain required. Existing statutory evidence boundaries and live submission, posting and locking restrictions remain in place.
+- Fictional [before](screenshots/workspace/before-approvals.png) and [after](screenshots/workspace/1440-approvals.png) approval screenshots, [roster](screenshots/workspace/1440-my-team.png), [employee](screenshots/workspace/390-profile.png), [filters](screenshots/workspace/390-filters.png) and [audit](screenshots/workspace/390-profile-audit.png) are included. Compact layouts retain labeled row actions and horizontal table scrolling. English, Filipino and Spanish strings are supplied. Native accessibility and translation review remain pending.
+
+**Checks and fixes**
+
+- Initial focused tests exposed missing adjustment and audit support, mutating historical projection errors, a reporting-chain fixture cycle, missing inbox RPC, stale snapshot and read receipts, an unblocked demo payroll register, roster and comparison errors, absent team, recovery, task routing and punch request APIs. The older locked overnight fixture now totals original pay lines once and never invents punches. Added regression coverage. Local PG tests enforce separate tenants, inactive reporting paths, revocations, duplicate actions, immutable audit records and correct payroll holds.
+- `npm run verify` passed TypeScript, ESLint with zero warnings, 232 app tests and 161 core tests. Fixed earlier type errors for native link returns, the recovery event and several field types. Addressed strict equality, duplicate imports, array-style warnings and an impure render clock. `npm run test:coverage -w @nforce/core` measured 99.45% line coverage (724/728), 91.22% branches, 98.34% functions and 98.50% statements in the core run.
+- `npm run test:db` passed on disposable PostgreSQL with the local auth shim, all migrations, differential payroll fixtures and concurrency checks. The nine-worker example returned 72 hours and nine present person-days. Actual overnight correction writes require an opening punch. The legacy live test fixture now includes the missing clock-in and negative checks for unpaired and duplicate requests.
+- `npm run build:web` and `npm run export:web -w @nforce/mobile -- --output-dir /workspace/scratch/redesign/final-dist` passed with offline Expo settings. `node scripts/workforce-browser-smoke.cjs` passed on the final production bundle with Chromium, local loopback, synthetic data at 320, 390 and 1440 px, including profile tasks, filters, audit redaction, endorsement and a desktop Supervisor-to-Manager handoff. Retained Home rows initially interfered with a list assertion. The check now compares visible row counts and verifies the reset. A profile screenshot was taken too early and now waits for the profile tab.
+- The existing `scripts/p0-6-browser-smoke.cjs` web regression suite passed with all nine demo roles, small phone, phone, tablet, desktop and dark layouts on the preceding export. Its initial tablet check expected visible More text on an icon rail. The test now also uses the accessible link name. A temporary harness path initially hid Playwright. Restored the environment dependency path. The final render-clock lint fix was followed by another full verify, export and workforce browser suite. Prettier ran from a temporary folder outside the project.
+- No independent review or hosted CI, native simulator, real-device, real-email or Supabase staging verification. Release engineering owns deployment, backups, load testing, operational evidence and hosted auth checks. Payroll and compliance reviewers own replacement revisions, full close, statutory scope and external processing. Product engineering still owns the open items in the linked register. Local web checks do not certify those systems.
+
+**Upgrade and rollback** Apply the eight ordered migrations to an approved isolated P1.5 database first. Update Auth return URLs as described in the runbook. Revert the app with new writes disabled and preserve restricted records. Database owners must reconcile open changes before lifting controls or restoring from backup. No material production data was used.
+
+**Exact changed files**
+
+- `README.md`
+- `apps/mobile/src/app/(tabs)/_layout.tsx`
+- `apps/mobile/src/app/(tabs)/home/index.tsx`
+- `apps/mobile/src/app/(tabs)/more/_layout.tsx`
+- `apps/mobile/src/app/(tabs)/more/approvals.tsx`
+- `apps/mobile/src/app/(tabs)/more/attendance.tsx`
+- `apps/mobile/src/app/(tabs)/more/index.tsx`
+- `apps/mobile/src/app/(tabs)/more/notifications.tsx`
+- `apps/mobile/src/app/(tabs)/more/payroll-audits.tsx`
+- `apps/mobile/src/app/(tabs)/more/payroll.tsx`
+- `apps/mobile/src/app/(tabs)/more/people.tsx`
+- `apps/mobile/src/app/(tabs)/more/person/[id].tsx`
+- `apps/mobile/src/app/(tabs)/more/reports.tsx`
+- `apps/mobile/src/app/(tabs)/more/settings.tsx`
+- `apps/mobile/src/app/(tabs)/more/team.tsx`
+- `apps/mobile/src/app/(tabs)/more/timeoff.tsx`
+- `apps/mobile/src/app/(tabs)/more/timesheets.tsx`
+- `apps/mobile/src/app/(tabs)/more/work.tsx`
+- `apps/mobile/src/app/(tabs)/my-team/[id].tsx`
+- `apps/mobile/src/app/(tabs)/my-team/_layout.tsx`
+- `apps/mobile/src/app/(tabs)/my-team/index.tsx`
+- `apps/mobile/src/app/_layout.tsx`
+- `apps/mobile/src/app/confirm-account.tsx`
+- `apps/mobile/src/app/create-workspace.tsx`
+- `apps/mobile/src/app/employee-form.tsx`
+- `apps/mobile/src/app/new-task.tsx`
+- `apps/mobile/src/app/request-time-off.tsx`
+- `apps/mobile/src/app/reset-password.tsx`
+- `apps/mobile/src/components/ApprovalTable.tsx`
+- `apps/mobile/src/components/DesktopHome.tsx`
+- `apps/mobile/src/components/EmployeeFields.tsx`
+- `apps/mobile/src/components/EmployeeSchedule.tsx`
+- `apps/mobile/src/components/GridTable.tsx`
+- `apps/mobile/src/components/Invitations.tsx`
+- `apps/mobile/src/components/MyTeam.tsx`
+- `apps/mobile/src/components/OrganizationTime.tsx`
+- `apps/mobile/src/components/PayrollDisputeDashboard.tsx`
+- `apps/mobile/src/components/RangeCalendar.tsx`
+- `apps/mobile/src/components/Recovery.tsx`
+- `apps/mobile/src/components/ReportTasks.tsx`
+- `apps/mobile/src/components/Sidebar.tsx`
+- `apps/mobile/src/components/Surface.tsx`
+- `apps/mobile/src/components/TableFilters.tsx`
+- `apps/mobile/src/components/TimeBreakdown.tsx`
+- `apps/mobile/src/components/TimeWorkspace.tsx`
+- `apps/mobile/src/components/Workspace.tsx`
+- `apps/mobile/src/components/requestText.ts`
+- `apps/mobile/src/data/auditWorkspace.ts`
+- `apps/mobile/src/data/demoWorkforce.ts`
+- `apps/mobile/src/data/employeeInvitations.ts`
+- `apps/mobile/src/data/listFields.ts`
+- `apps/mobile/src/data/liveApi.ts`
+- `apps/mobile/src/data/liveDataset.ts`
+- `apps/mobile/src/data/mockApi.ts`
+- `apps/mobile/src/data/payrollAudit.ts`
+- `apps/mobile/src/data/personnel.ts`
+- `apps/mobile/src/data/queries.ts`
+- `apps/mobile/src/data/recovery.ts`
+- `apps/mobile/src/data/supabase.ts`
+- `apps/mobile/src/data/tableFilters.ts`
+- `apps/mobile/src/data/types.ts`
+- `apps/mobile/src/data/workforce.ts`
+- `apps/mobile/src/data/workforceQueries.ts`
+- `apps/mobile/src/design/accents.ts`
+- `apps/mobile/src/design/tokens.ts`
+- `apps/mobile/src/hooks/useStackOptions.ts`
+- `apps/mobile/src/i18n/en.ts`
+- `apps/mobile/src/i18n/es.ts`
+- `apps/mobile/src/i18n/fil.ts`
+- `apps/mobile/src/state/backend.ts`
+- `apps/mobile/test/audit-workspace.test.ts`
+- `apps/mobile/test/hierarchy.test.ts`
+- `apps/mobile/test/live.test.ts`
+- `apps/mobile/test/payrollAudit.test.ts`
+- `apps/mobile/test/people.test.ts`
+- `apps/mobile/test/recovery.test.ts`
+- `apps/mobile/test/table-filters.test.ts`
+- `apps/mobile/test/workforce.test.ts`
+- `docs/PROGRESS_LOG.md`
+- `docs/architecture/manager-workspace.md`
+- `docs/release/workspace-backlog.csv`
+- `docs/screenshots/workspace/1440-approvals.png`
+- `docs/screenshots/workspace/1440-audits.png`
+- `docs/screenshots/workspace/1440-change.png`
+- `docs/screenshots/workspace/1440-home.png`
+- `docs/screenshots/workspace/1440-my-team.png`
+- `docs/screenshots/workspace/390-filters.png`
+- `docs/screenshots/workspace/390-profile-audit.png`
+- `docs/screenshots/workspace/390-profile.png`
+- `docs/screenshots/workspace/before-approvals.png`
+- `packages/core/src/index.ts`
+- `packages/core/src/leave/leave.ts`
+- `packages/core/src/payroll/register.ts`
+- `packages/core/src/timesheet/authority.ts`
+- `packages/core/test/time-authority.test.ts`
+- `scripts/p0-6-browser-smoke.cjs`
+- `scripts/workforce-browser-smoke.cjs`
+- `supabase/migrations/20261228000000_workforce_time.sql`
+- `supabase/migrations/20261228010000_payroll_audit.sql`
+- `supabase/migrations/20261228040000_people.sql`
+- `supabase/migrations/20261228050000_workforce_inbox.sql`
+- `supabase/migrations/20261228060000_team.sql`
+- `supabase/migrations/20261228070000_workforce_reports.sql`
+- `supabase/migrations/20261228080000_team_work.sql`
+- `supabase/migrations/20261228090000_clock_out_correction.sql`
+- `supabase/tests/live_app.test.sql`
+- `supabase/tests/payroll_audit.test.sql`
+- `supabase/tests/people.test.sql`
+- `supabase/tests/workforce_access.test.sql`
+- `supabase/tests/workforce_time.test.sql`
+
+## 2026-12-28 22:36 UTC — Source publication amendment
+
+OpenAI Codex, redesign/manager-workspace, parent 62767d25322b55a8fc9c74e6b740686d133c8e0c. The owner requested GitHub publication after local verification. The exact source set is the preceding list excluding all nine docs/screenshots/workspace PNGs. Those local evidence references describe the local package only. Automatic review declined publishing an unverified screenshot. This revision keeps all new images local, with usage instructions in README.md and reproducible browser checks in scripts/workforce-browser-smoke.cjs. This amendment and the preceding implementation share one source commit. No runtime changes since the recorded tests. Branch verification and CI follow publication. No approval to release, merge or run real payroll is implied.

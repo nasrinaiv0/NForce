@@ -39,14 +39,16 @@ export const RangeCalendar = memo(function RangeCalendar({
   value,
   onChange,
   minDate,
+  initialMonth,
 }: {
   value: DateRange;
   onChange: (range: DateRange) => void;
   minDate: DateKey;
+  initialMonth?: DateKey;
 }) {
   const t = useTheme();
   const i18n = useI18n();
-  const [visible, setVisible] = useState<DateKey>(() => monthStart(value.start ?? minDate));
+  const [visible, setVisible] = useState<DateKey>(() => monthStart(value.start ?? initialMonth ?? minDate));
   const canGoBack = visible > monthStart(minDate);
 
   const cells = useMemo(() => {

@@ -2,7 +2,7 @@ import {
   OrganizationId,
   ROLE_TEMPLATES,
   UserId,
-  addDays,
+  addDays, instantFromZoned,
   type ApprovalStatus,
   type ApprovalStep,
   type AttendanceEvent,
@@ -306,30 +306,33 @@ export async function fetchWorkspaces(client: SupabaseClient): Promise<Workspace
 }
 
 /** Everything the screens need, limited by the server to what this person may see. */
-export async function fetchLiveRows(client: SupabaseClient, organizationId: string, today: DateKey): Promise<LiveRows> {
+export async function fetchLiveRows(client: SupabaseClient, organizationId: string, today: DateKey, zone='UTC',
+  include?: readonly (keyof LiveRows)[]): Promise<LiveRows> {
   const org = organizationId;
-  const eventsSince = `${addDays(today, -7 * 11)}T00:00:00Z`; // reports cover 8+ weeks
+  const needs = (key:keyof LiveRows) => !include || include.includes(key);
+  // Two eight-week windows plus enough context for overnight punches.
+  const eventsSince = instantFromZoned(addDays(today, -7 * 17),0,0,zone).toISOString();
   const requestsSince = `${addDays(today, -400)}T00:00:00Z`;
   const [directory, events, requests, steps, sheets, balances, leaveTypes, holidays, workItems, payrollPeriods, deals, accounts, audit] = await Promise.all([
-    single(client.rpc('org_directory', { p_organization_id: org }) as unknown as PromiseLike<{ data: DirectoryRow[] | null; error: PostgrestError | null }>),
-    paged<EventRow>((a, b) =>
+    paged<DirectoryRow>((a,b) => client.rpc('org_directory', { p_organization_id: org }).order('user_id').range(a,b)),
+    !needs('events') ? [] : paged<EventRow>((a, b) =>
       client.from('attendance_events').select('id,user_id,type,occurred_at,source,idempotency_key,note').eq('organization_id', org).gte('occurred_at', eventsSince).order('occurred_at').order('id').range(a, b),
     ),
-    paged<RequestRow>((a, b) =>
+    !needs('requests') ? [] : paged<RequestRow>((a, b) =>
       client.from('approval_requests').select('id,requester_id,kind,payload,status,created_at').eq('organization_id', org).gte('created_at', requestsSince).order('created_at').order('id').range(a, b),
     ),
-    paged<StepRow>((a, b) =>
+    !needs('steps') ? [] : paged<StepRow>((a, b) =>
       client.from('approval_steps').select('request_id,position,level,approver_id,status,decided_by,decided_at,reason').eq('organization_id', org).order('request_id').order('position').range(a, b),
     ),
-    paged<SheetRow>((a, b) => client.from('timesheets').select('user_id,period_start,status,version').eq('organization_id', org).order('period_start').order('user_id').range(a, b)),
-    paged<BalanceRow>((a, b) => client.from('leave_balances').select('user_id,leave_type,available_days,entitled_days').eq('organization_id', org).order('user_id').order('leave_type').range(a, b)),
-    paged<LeaveTypeRow>((a, b) => client.from('leave_types').select('key,name,allow_half_days,min_notice_days,max_consecutive_days').eq('organization_id', org).order('key').range(a, b)),
-    paged<HolidayRow>((a, b) => client.from('holidays').select('date,kind,name').eq('organization_id', org).order('date').range(a, b)),
-    paged<WorkItemRow>((a, b) => client.from('work_items').select('id,assignee_id,created_by,title,status,priority,due').eq('organization_id', org).order('created_at').order('id').range(a, b)),
-    paged<{ period_start: string }>((a, b) => client.from('payroll_periods').select('period_start').eq('organization_id', org).order('period_start').range(a, b)),
-    paged<DealRow>((a, b) => client.from('crm_deals').select('id,account_id,name,stage,amount_minor,currency,owner_id,close_date').eq('organization_id', org).order('id').range(a, b)),
-    paged<{ id: string; name: string }>((a, b) => client.from('crm_accounts').select('id,name').eq('organization_id', org).order('id').range(a, b)),
-    single(
+    !needs('sheets') ? [] : paged<SheetRow>((a, b) => client.from('timesheets').select('user_id,period_start,status,version').eq('organization_id', org).order('period_start').order('user_id').range(a, b)),
+    !needs('balances') ? [] : paged<BalanceRow>((a, b) => client.from('leave_balances').select('user_id,leave_type,available_days,entitled_days').eq('organization_id', org).order('user_id').order('leave_type').range(a, b)),
+    !needs('leaveTypes') ? [] : paged<LeaveTypeRow>((a, b) => client.from('leave_types').select('key,name,allow_half_days,min_notice_days,max_consecutive_days').eq('organization_id', org).order('key').range(a, b)),
+    !needs('holidays') ? [] : paged<HolidayRow>((a, b) => client.from('holidays').select('date,kind,name').eq('organization_id', org).order('date').range(a, b)),
+    !needs('workItems') ? [] : paged<WorkItemRow>((a, b) => client.from('work_items').select('id,assignee_id,created_by,title,status,priority,due').eq('organization_id', org).order('created_at').order('id').range(a, b)),
+    !needs('payrollPeriods') ? [] : paged<{ period_start: string }>((a, b) => client.from('payroll_periods').select('period_start').eq('organization_id', org).order('period_start').range(a, b)),
+    !needs('deals') ? [] : paged<DealRow>((a, b) => client.from('crm_deals').select('id,account_id,name,stage,amount_minor,currency,owner_id,close_date').eq('organization_id', org).order('id').range(a, b)),
+    !needs('accounts') ? [] : paged<{ id: string; name: string }>((a, b) => client.from('crm_accounts').select('id,name').eq('organization_id', org).order('id').range(a, b)),
+    !needs('audit') ? [] : single(
       client.from('audit_events').select('id,actor_id,action,entity,data,occurred_at').eq('organization_id', org).order('occurred_at', { ascending: false }).limit(200) as unknown as PromiseLike<{
         data: AuditRow[] | null;
         error: PostgrestError | null;

@@ -1,3 +1,4 @@
+import { Invitations } from '@/components/Invitations';
 import { ROLE_TEMPLATES } from '@nforce/core';
 import Constants from 'expo-constants';
 import { router } from 'expo-router';
@@ -34,6 +35,7 @@ export default function SettingsScreen() {
   };
 
   return <Screen>
+      {live && <Invitations />}
       <ListSection title={tr('more.preferences')}>
         <ListRow
           title={tr('customize.title')}

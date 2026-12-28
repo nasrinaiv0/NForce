@@ -1,3 +1,5 @@
+import { Linking, Platform } from 'react-native';
+import { nativeRecovery, recoveryRedirect } from '@/data/recovery';
 import type { Session } from '@supabase/supabase-js';
 
 import { fetchWorkspaces, toApiError, type Workspace } from '@/data/liveDataset';
@@ -18,6 +20,7 @@ export interface BackendState {
   /** undefined while loading. */
   readonly workspaces?: readonly Workspace[];
   readonly error?: string;
+  readonly recovery?: string;
 }
 
 export const backendStore = createStore<BackendState>({ auth: liveConfigured ? 'unknown' : 'signed_out' });
@@ -42,7 +45,13 @@ async function applySession(session: Session | null): Promise<void> {
     backendStore.set({ auth: 'signed_out', userId: undefined, email: undefined, workspaces: undefined, error: undefined });
     return;
   }
-  backendStore.set({ auth: 'signed_in', userId: session.user.id, email: session.user.email ?? '', workspaces: undefined, error: undefined });
+  backendStore.set({
+    auth: 'signed_in',
+    userId: session.user.id,
+    email: session.user.email ?? '',
+    workspaces: undefined,
+    error: undefined,
+  });
   await reloadWorkspaces();
 }
 
@@ -63,15 +72,67 @@ export async function reloadWorkspaces(): Promise<void> {
 export function startBackend(): void {
   if (started || !liveConfigured) return;
   started = true;
+  const web = Platform.OS === 'web';
+  // Let Supabase consume the web fragment. Never persist the reset URL or tokens.
+  const webParams = web && typeof window !== 'undefined' ? new URLSearchParams(window.location.hash.slice(1)) : undefined;
+  const recovering = webParams?.get('type') === 'recovery';
+  if (recovering || webParams?.get('error_code') === 'otp_expired') {
+    setPreference('backend', 'live');
+    backendStore.set({ recovery: recovering ? 'checking' : 'expired' });
+  }
   const auth = supabase().auth;
+  if (!web) {
+    let handling = false;
+    const handle = async (url: string | null | undefined) => {
+      if (!url || handling) return;
+      // Sign-up confirmation also uses PKCE on native.
+      if (url.startsWith('nforce://confirm-account?')) {
+        const code = new URL(url).searchParams.get('code');
+        if (code) await auth.exchangeCodeForSession(code).catch(() => undefined);
+        return;
+      }
+      const parsed = nativeRecovery(url);
+      if (!parsed) return;
+      handling = true;
+      setPreference('backend', 'live');
+      backendStore.set({ recovery: 'checking' });
+      try {
+        if (!('code' in parsed)) throw new Error();
+        const { data, error } = await auth.exchangeCodeForSession(parsed.code);
+        // Only the Supabase PASSWORD_RECOVERY event can authorize this form.
+        if (error || !data.session || backendStore.get().recovery !== data.session.user.id) throw new Error();
+      } catch {
+        backendStore.set({ recovery: 'expired' });
+      } finally {
+        handling = false;
+      }
+    };
+    Linking.addEventListener('url', ({ url }) => void handle(url));
+    void Linking.getInitialURL()
+      .then(handle)
+      .catch(() => undefined);
+  }
   const initialGeneration = sessionGeneration;
-  void auth.getSession().then(({ data, error }) => {
-    if (initialGeneration !== sessionGeneration) return;
-    return applySession(error === null ? data.session : null);
-  }).catch(() => {
-    if (initialGeneration === sessionGeneration) void applySession(null);
-  });
+  void auth
+    .getSession()
+    .then(({ data, error }) => {
+      if (recovering && backendStore.get().recovery === 'checking' && (error || !data.session))
+        backendStore.set({ recovery: 'expired' });
+      if (initialGeneration !== sessionGeneration) return;
+      return applySession(error === null ? data.session : null);
+    })
+    .catch(() => {
+      if (recovering && backendStore.get().recovery === 'checking') backendStore.set({ recovery: 'expired' });
+      if (initialGeneration === sessionGeneration) void applySession(null);
+    });
   auth.onAuthStateChange((event, session) => {
+    if (event === 'PASSWORD_RECOVERY' && session) {
+      setPreference('backend', 'live');
+      backendStore.set({ recovery: session.user.id });
+    }
+    if (event === 'SIGNED_OUT' && backendStore.get().recovery) {
+      backendStore.set({ recovery: undefined, auth: 'signed_out', userId: undefined, email: undefined, workspaces: undefined });
+    }
     // Token refreshes keep the same user and workspaces.
     if (event === 'TOKEN_REFRESHED' && session?.user.id === backendStore.get().userId) return;
     // Defer: Supabase recommends not awaiting other calls inside this callback.
@@ -95,14 +156,14 @@ export async function signUp(name: string, email: string, password: string, redi
   const { data, error } = await supabase().auth.signUp({
     email: email.trim(),
     password,
-    options: { data: { full_name: name.trim() }, ...(redirectTo !== undefined ? { emailRedirectTo: redirectTo } : {}) },
+    options: { data: { full_name: name.trim() }, emailRedirectTo: redirectTo ?? 'nforce://confirm-account' },
   });
   fail(error);
   return data.session === null;
 }
 
 export async function sendPasswordReset(email: string, redirectTo?: string): Promise<void> {
-  const { error } = await supabase().auth.resetPasswordForEmail(email.trim(), redirectTo !== undefined ? { redirectTo } : undefined);
+  const { error } = await supabase().auth.resetPasswordForEmail(email.trim(), { redirectTo: redirectTo ?? recoveryRedirect });
   fail(error);
 }
 
@@ -112,7 +173,11 @@ export async function signOut(): Promise<void> {
 }
 
 export async function createWorkspace(name: string, timeZone: string, jobTitle: string): Promise<void> {
-  const { data, error } = await supabase().rpc('create_organization', { p_name: name.trim(), p_time_zone: timeZone, p_job_title: jobTitle.trim() || 'Owner' });
+  const { data, error } = await supabase().rpc('create_organization', {
+    p_name: name.trim(),
+    p_time_zone: timeZone,
+    p_job_title: jobTitle.trim() || 'Owner',
+  });
   fail(error);
   if (typeof data === 'string') setPreference('workspaceId', data);
   await reloadWorkspaces();

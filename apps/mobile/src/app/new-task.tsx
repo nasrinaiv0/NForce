@@ -1,5 +1,5 @@
-import { addDays, localDateKey, type DateKey, type TaskPriority } from '@nforce/core';
-import { router } from 'expo-router';
+import { UserId, addDays, localDateKey, type DateKey, type TaskPriority } from '@nforce/core';
+import { router, useLocalSearchParams } from 'expo-router';
 import { useState } from 'react';
 import { KeyboardAvoidingView, Platform, StyleSheet, TextInput, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -26,6 +26,7 @@ export default function NewTaskSheet() {
   const { t: tr } = useI18n();
   const insets = useSafeAreaInsets();
   const session = useSession();
+  const {assignee}=useLocalSearchParams<{assignee?:string}>();
   const create = useCreateTask();
   const [title, setTitle] = useState('');
   const [due, setDue] = useState<DueChoice>('today');
@@ -49,7 +50,7 @@ export default function NewTaskSheet() {
     }
     const date = dueDate[due];
     create.mutate(
-      { title: parsed.data.title, priority: parsed.data.priority, ...(date !== undefined ? { due: date } : {}) },
+      { ...(assignee?{assigneeId:UserId(assignee)}:{}),title: parsed.data.title, priority: parsed.data.priority, ...(date !== undefined ? { due: date } : {}) },
       {
         onSuccess: () => {
           haptics.success();

@@ -11,9 +11,10 @@ import type { TimesheetStatus } from '../timesheet/timesheet';
  * period from being locked. Produces hours × multipliers — never money.
  */
 
-export type PayrollFlag = 'timesheet_not_approved' | 'unapproved_overtime' | 'missed_punch';
+export type PayrollFlag = 'time_review' | 'timesheet_not_approved' | 'unapproved_overtime' | 'missed_punch';
 
 export interface PayrollEmployeeInput {
+  readonly timeReview?: boolean;
   readonly userId: UserId;
   readonly name: string;
   readonly days: readonly ClassifiedDay[];
@@ -83,6 +84,7 @@ export function buildPayrollRegister(employees: readonly PayrollEmployeeInput[],
     }
     const lines = merge(all).sort((a, b) => a.code.localeCompare(b.code));
     const flags: PayrollFlag[] = [];
+    if (e.timeReview) flags.push('time_review');
     if (e.timesheetStatus !== 'approved' && e.timesheetStatus !== 'locked' && e.days.length > 0) flags.push('timesheet_not_approved');
     if (unapproved > 0) flags.push('unapproved_overtime');
     if (e.missedPunches > 0) flags.push('missed_punch');
@@ -97,7 +99,7 @@ export function buildPayrollRegister(employees: readonly PayrollEmployeeInput[],
     };
   });
   const codes = [...new Set(rows.flatMap((r) => r.lines.map((l) => l.code)))].sort();
-  const blockers = rows.filter((r) => r.flags.includes('timesheet_not_approved') || r.flags.includes('missed_punch')).length;
+  const blockers = rows.filter((r) => r.flags.includes('timesheet_not_approved') || r.flags.includes('missed_punch') || r.flags.includes('time_review')).length;
   return {
     rows,
     codes,

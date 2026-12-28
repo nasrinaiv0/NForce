@@ -82,6 +82,16 @@ do $$ begin
 end $$;
 reset role;
 
+savepoint leave_check;
+update public.memberships set rest_days='{1,7}',shift_start='22:00',shift_end='07:00' where id=pg_temp.m('staff');
+update public.leave_types set allow_half_days=true where organization_id=pg_temp.org();
+select pg_temp.act_as(pg_temp.u('staff'));
+select pg_temp.raises($$select public.submit_request(pg_temp.org(),'leave','{"leaveTypeId":"vacation","start":"2026-12-07","end":"2026-12-07","days":1}')$$,
+  '22023','no debit on a Monday rest day');
+select pg_temp.raises($$select public.submit_request(pg_temp.org(),'leave','{"leaveTypeId":"vacation","start":"2026-12-05","end":"2026-12-05","days":1,"halfDay":"am"}')$$,
+  '22023','half shift must match requested quantity');
+select public.submit_request(pg_temp.org(),'leave','{"leaveTypeId":"vacation","start":"2026-12-05","end":"2026-12-05","days":0.5,"halfDay":"am"}');
+rollback to leave_check;
 -- ---------------------------------------------------------------- request validation
 select pg_temp.act_as(pg_temp.u('staff'));
 select pg_temp.raises($$ select public.submit_request(pg_temp.org(), 'leave', '{"start":"2026-12-01","end":"2026-12-02"}') $$, '22023', 'leave without type/days is rejected');

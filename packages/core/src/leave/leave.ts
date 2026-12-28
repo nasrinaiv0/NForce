@@ -75,6 +75,7 @@ const overlaps = (a: ExistingRange, b: ExistingRange) => a.start <= b.end && b.s
 export interface EvaluateContext {
   readonly today: DateKey;
   readonly existing: readonly ExistingRange[];
+  readonly isWorkingDay?: (date: DateKey) => boolean;
   /** Required for `leave` requests. */
   readonly policy?: LeavePolicy;
   readonly availableBalance?: number;
@@ -106,7 +107,7 @@ export function evaluateTimeOff(draft: TimeOffDraft, ctx: EvaluateContext): Resu
     return err({ code: 'half_day_not_allowed', message: 'Half days are only allowed for single-day requests where policy permits.' });
   }
 
-  const working = countWorkingDays(draft.start, draft.end, policy.nonWorkingWeekdays);
+  const working = ctx.isWorkingDay ? dateRange(draft.start, draft.end).filter(ctx.isWorkingDay).length : countWorkingDays(draft.start, draft.end, policy.nonWorkingWeekdays);
   if (working === 0) return err({ code: 'no_working_days', message: 'The selected dates contain no working days.' });
   const days = draft.halfDay !== undefined ? 0.5 : working;
 

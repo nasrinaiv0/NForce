@@ -123,8 +123,18 @@ reset role;
 
 -- ---------------------------------------------------------------- approved corrections write the event
 select pg_temp.act_as(pg_temp.u(4));
+select pg_temp.raises($$ select public.submit_request(pg_temp.c('org'),'correction',
+  '{"date":"2026-11-20","requestedAt":"2026-11-21T07:04:00+08:00","note":"No starting punch"}') $$,
+  '22023','missing punch cannot create an unpaired clock-out');
+reset role;
+insert into public.attendance_events(organization_id,user_id,type,occurred_at,source,idempotency_key)
+values(pg_temp.c('org'),pg_temp.u(4),'clock_in','2026-11-20T22:00:00+08:00','mobile','overnight-start');
+select pg_temp.act_as(pg_temp.u(4));
 insert into ctx select 'fix', (public.submit_request(pg_temp.c('org'), 'correction',
   jsonb_build_object('date', '2026-11-20', 'requestedAt', '2026-11-21T07:04:00+08:00', 'note', 'Forgot to clock out'))).id;
+select pg_temp.raises($$ select public.submit_request(pg_temp.c('org'),'correction',
+  '{"date":"2026-11-20","requestedAt":"2026-11-21T06:30:00+08:00","note":"Already submitted"}') $$,
+  '23505','overlapping correction cannot be submitted twice');
 reset role;
 select pg_temp.act_as(pg_temp.u(2));
 do $$ begin

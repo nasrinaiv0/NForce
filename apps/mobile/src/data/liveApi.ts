@@ -1,9 +1,12 @@
+import { loadPayrollAudits, finishPayrollAudit, requestPayrollRelease, approvePayrollRelease } from './payrollAudit';
 import { UserId, localDateKey, type DateKey, type Task } from '@nforce/core';
 import type { SupabaseClient } from '@supabase/supabase-js';
 
-import { buildLiveData, fetchLiveRows, toApiError, type LiveData, type Workspace } from './liveDataset';
+import { buildLiveData, fetchLiveRows, toApiError, type LiveData, type LiveRows, type Workspace } from './liveDataset';
+import { readAdjustments, readTeam, readWeek, requireWeek } from './workforce';
 import { createMockApi } from './mockApi';
-import { ApiError, type NForceApi } from './types';
+import { employeeChanges, scheduleForSave, validEmail, withPrivateRecord } from './personnel';
+import { ApiError, type EmployeeInput, type EmployeeUnits, type NForceApi } from './types';
 
 /**
  * The live backend: reads are computed from a snapshot of the organization
@@ -31,25 +34,27 @@ export function createLiveApi(options: LiveApiOptions): NForceApi {
   const now = options.now ?? (() => new Date());
   const org = workspace.organizationId;
   const source = options.source ?? 'mobile';
-  /** Notifications are computed, so "read" is remembered for this session. */
-  const readIds = new Set<string>();
-
-  let loading: Promise<Loaded> | undefined;
-  const load = (): Promise<Loaded> =>
-    (loading ??= (async () => {
-      const rows = await fetchLiveRows(client, org, localDateKey(now(), workspace.timeZone) as DateKey);
+  // Coalesce overlapping reads only. A refetch must see changes made by other sessions.
+  const loading = new Map<string, Promise<Loaded>>();
+  const load = (include?: readonly (keyof LiveRows)[]): Promise<Loaded> => {
+    const key = include?.join(',') ?? '*';
+    const current = loading.get(key);
+    if (current) return current;
+    const request = (async () => {
+      const rows = await fetchLiveRows(client, org, localDateKey(now(), workspace.timeZone) as DateKey, workspace.timeZone, include);
       const data = buildLiveData(rows, { workspace, userId: options.userId });
       const engine = createMockApi({ dataset: data.dataset, latencyMs: 0, now, getPersona: () => 'staff' });
-      if (readIds.size > 0) await engine.markNotificationsRead([...readIds]);
       return { engine, data };
-    })().catch((error: unknown) => {
-      loading = undefined;
-      throw error;
-    }));
-  const refresh = () => {
-    loading = undefined;
+    })().finally(() => {
+      if (loading.get(key) === request) loading.delete(key);
+    });
+    loading.set(key, request);
+    return request;
   };
-  const engine = async () => (await load()).engine;
+  const refresh = () => {
+    loading.clear();
+  };
+  const engine = async (include?: readonly (keyof LiveRows)[]) => (await load(include)).engine;
 
   const rpc = async <T = unknown>(fn: string, args: Record<string, unknown>): Promise<T> => {
     const { data, error } = await client.rpc(fn, args);
@@ -57,8 +62,8 @@ export function createLiveApi(options: LiveApiOptions): NForceApi {
     return data as T;
   };
   /** Run a write; the snapshot always reloads afterwards (also on failure). */
-  const write = async <T>(work: (loaded: Loaded) => Promise<T>): Promise<T> => {
-    const loaded = await load();
+  const write = async <T>(work: (loaded: Loaded) => Promise<T>, include?: readonly (keyof LiveRows)[]): Promise<T> => {
+    const loaded = await load(include);
     try {
       return await work(loaded);
     } finally {
@@ -70,7 +75,37 @@ export function createLiveApi(options: LiveApiOptions): NForceApi {
     if (id === undefined) throw new ApiError('not_found', 'That person is not in this organization.');
     return id;
   };
-  const taskFromRow = (r: { id: string; title: string; status: Task['status']; priority: Task['priority']; assignee_id: string; created_by: string; due: string | null }): Task => ({
+  const employeeUnits = () => rpc<EmployeeUnits>('employee_units', { p_organization_id: org });
+  const saveEmployee = (input: Partial<EmployeeInput>, id?: UserId) =>
+    write(async ({ data, engine: e }) => {
+      const email = input.email?.trim() ?? '';
+      if (id === undefined && !validEmail(email)) throw new ApiError('invalid', 'Enter an account email.');
+      // Preview permissions without mutating the snapshot shared by other screens.
+      const access = id === undefined ? (await e.session()).capabilities : (await e.profile(id)).access;
+      if (!('canEdit' in access ? access.canEdit : access.managePeople)) throw new ApiError('forbidden', 'Cannot edit this employee.');
+      if (input.role && !access.assignableRoles.includes(input.role)) throw new ApiError('escalation', 'Cannot assign this role.');
+      const units = input.department !== undefined || input.teamName !== undefined ? await employeeUnits() : undefined;
+      const userId = await rpc<string>('save_employee', {
+        p_organization_id: org,
+        p_membership_id: id === undefined ? null : membership(data, id),
+        p_email: id === undefined ? email : null,
+        p_changes: employeeChanges(input, units),
+      });
+      refresh();
+      const saved = await (await engine([])).directory().catch(() => []);
+      const entry = saved.find((row) => row.person.id === userId);
+      if (!entry) throw new ApiError('saved_refresh_failed', 'Saved. Refresh the directory to see the change.');
+      return entry;
+    });
+  const taskFromRow = (r: {
+    id: string;
+    title: string;
+    status: Task['status'];
+    priority: Task['priority'];
+    assignee_id: string;
+    created_by: string;
+    due: string | null;
+  }): Task => ({
     id: r.id,
     title: r.title,
     status: r.status,
@@ -82,71 +117,158 @@ export function createLiveApi(options: LiveApiOptions): NForceApi {
 
   return {
     // ------------------------------------------------------------ reads
-    session: async () => (await engine()).session(),
-    attendance: async () => (await engine()).attendance(),
-    shifts: async (from, to) => (await engine()).shifts(from, to),
-    teamSchedule: async (from, to) => (await engine()).teamSchedule(from, to),
-    tasks: async () => (await engine()).tasks(),
-    balances: async () => (await engine()).balances(),
-    leaveTypes: async () => (await engine()).leaveTypes(),
-    myRequests: async () => (await engine()).myRequests(),
-    previewTimeOff: async (input) => (await engine()).previewTimeOff(input),
-    approverPreview: async () => (await engine()).approverPreview(),
-    approvals: async () => (await engine()).approvals(),
+    session: async () => (await engine([])).session(),
+    attendance: async () => (await engine(['holidays', 'requests', 'events'])).attendance(),
+    shifts: async (from, to) => (await engine(['holidays', 'requests'])).shifts(from, to),
+    teamSchedule: async (from, to) => (await engine(['holidays', 'requests'])).teamSchedule(from, to),
+    tasks: async (id) => (await engine(['workItems'])).tasks(id),
+    balances: async () => (await engine(['balances', 'leaveTypes'])).balances(),
+    leaveTypes: async () => (await engine(['leaveTypes'])).leaveTypes(),
+    myRequests: async () => (await engine(['requests', 'steps'])).myRequests(),
+    previewTimeOff: async (input) => (await engine(['requests', 'holidays', 'balances', 'leaveTypes'])).previewTimeOff(input),
+    approverPreview: async () => (await engine([])).approverPreview(),
+    approvals: async () => (await engine(['requests', 'steps'])).approvals(),
+    // Use targeted, server-scoped reads. A partial directory cannot establish a reporting chain.
+    payrollAudits: (period) => loadPayrollAudits(client, org, options.userId, period),
+    completeAudit: (row, finding, note) => finishPayrollAudit(client, org, options.userId, row, finding, note),
+    prepareRelease: (row) => requestPayrollRelease(client, org, options.userId, row),
+    authorizeRelease: (row) => approvePayrollRelease(client, org, options.userId, row),
+    myTeam: async (start) => {
+      requireWeek(start);
+      return readTeam(await rpc('my_team', { p_organization_id: org, p_period_start: start }), start);
+    },
+    workforceWeek: async (start) => {
+      requireWeek(start);
+      return readWeek(await rpc('workforce_week', { p_organization_id: org, p_period_start: start }), start);
+    },
+    adjustments: async () => readAdjustments(await rpc('workforce_adjustments', { p_organization_id: org })),
+    issueAdjustment: async (input) => {
+      const id = await rpc('issue_time_adjustment', {
+        p_organization_id: org,
+        p_user_id: input.userId,
+        p_work_date: input.workDate,
+        p_delta_minutes: input.deltaMinutes,
+        p_reason: input.reason.trim(),
+        p_key: input.key,
+      });
+      refresh();
+      if (typeof id !== 'string' || !id) throw new ApiError('invalid', 'Check the adjustment history before retrying.');
+      return id;
+    },
+    decideAdjustment: async (id, decision, reason) => {
+      await rpc('decide_time_adjustment', {
+        p_organization_id: org,
+        p_id: id,
+        p_approve: decision === 'approve',
+        p_reason: reason?.trim() || null,
+      });
+      refresh();
+    },
     timesheet: async (params) => (await engine()).timesheet(params),
     team: async () => (await engine()).team(),
     teamPulse: async () => (await engine()).teamPulse(),
     attendanceReport: async (params) => (await engine()).attendanceReport(params),
     executiveReport: async (params) => (await engine()).executiveReport(params),
-    directory: async () => (await engine()).directory(),
-    profile: async (userId) => (await engine()).profile(userId),
+    directory: async () => (await engine([])).directory(),
+    employeeUnits,
+    profile: async (userId) => {
+      const profile = await (await engine()).profile(userId);
+      if (!profile.canViewRecord) return profile;
+      const record = await rpc('employee_private_record', { p_organization_id: org, p_user_id: userId });
+      return withPrivateRecord(profile, record, localDateKey(now(), workspace.timeZone));
+    },
     payroll: async (periodStart) => (await engine()).payroll(periodStart),
-    admin: async () => (await engine()).admin(),
-    deals: async () => (await engine()).deals(),
-    notifications: async () => (await engine()).notifications(),
+    admin: async () => (await engine(['audit'])).admin(),
+    deals: async () => (await engine(['deals', 'accounts'])).deals(),
+    notifications: () => rpc('workforce_inbox', { p_organization_id: org }),
     markNotificationsRead: async (ids) => {
-      for (const id of ids) readIds.add(id);
-      await (await engine()).markNotificationsRead(ids);
+      if (ids.length) await rpc('mark_notifications_read', { p_ids: [...ids] });
     },
 
     // ------------------------------------------------------------ writes
     clock: (type, idempotencyKey) =>
-      write(async ({ engine: e }) => {
-        await e.clock(type, idempotencyKey);
-        await rpc('record_attendance_event', { p_organization_id: org, p_type: type, p_idempotency_key: idempotencyKey, p_source: source });
-        refresh();
-        return (await engine()).attendance();
-      }),
+      write(
+        async ({ engine: e }) => {
+          await e.clock(type, idempotencyKey);
+          await rpc('record_attendance_event', {
+            p_organization_id: org,
+            p_type: type,
+            p_idempotency_key: idempotencyKey,
+            p_source: source,
+          });
+          refresh();
+          return (await engine(['holidays', 'requests', 'events'])).attendance();
+        },
+        ['holidays', 'requests', 'events'],
+      ),
 
     createTask: (input) =>
-      write(async ({ engine: e }) => {
-        await e.createTask(input);
-        const row = await rpc<Parameters<typeof taskFromRow>[0]>('create_work_item', {
-          p_organization_id: org,
-          p_title: input.title.trim(),
-          p_priority: input.priority,
-          p_due: input.due ?? null,
-        });
-        return taskFromRow(row);
-      }),
+      write(
+        async ({ engine: e }) => {
+          await e.createTask(input);
+          const row = await rpc<Parameters<typeof taskFromRow>[0]>('create_work_item', {
+            p_organization_id: org,
+            p_title: input.title.trim(),
+            p_priority: input.priority,
+            p_due: input.due ?? null,
+            ...(input.assigneeId ? { p_assignee: input.assigneeId } : {}),
+          });
+          return taskFromRow(row);
+        },
+        ['workItems'],
+      ),
+
+    reassignTask: async (id, from, to) => {
+      const task = await rpc<Parameters<typeof taskFromRow>[0]>('reassign_work_item', {
+        p_organization_id: org,
+        p_id: id,
+        p_from: from,
+        p_to: to,
+      });
+      refresh();
+      return taskFromRow(task);
+    },
 
     setTaskDone: (id, done) =>
-      write(async () => taskFromRow(await rpc<Parameters<typeof taskFromRow>[0]>('set_work_item_status', { p_id: id, p_status: done ? 'done' : 'todo' }))),
+      write(
+        async () =>
+          taskFromRow(
+            await rpc<Parameters<typeof taskFromRow>[0]>('set_work_item_status', { p_id: id, p_status: done ? 'done' : 'todo' }),
+          ),
+        ['workItems'],
+      ),
+
+    requestClockOut: async (input) => {
+      await rpc('submit_request', {
+        p_organization_id: org,
+        p_kind: 'correction',
+        p_payload: { kind: 'correction', date: input.date, requestedAt: input.requestedAt, note: input.note.trim() },
+      });
+      refresh();
+    },
 
     requestTimeOff: (input) =>
       write(async ({ engine: e }) => {
         const draft = await e.requestTimeOff(input);
-        const row = await rpc<{ id: string }>('submit_request', { p_organization_id: org, p_kind: draft.kind, p_payload: draft.payload });
+        const row = await rpc<{ id: string }>('submit_request', {
+          p_organization_id: org,
+          p_kind: draft.kind,
+          p_payload: draft.payload,
+        });
         refresh();
-        return (await (await engine()).myRequests()).find((r) => r.id === row.id) ?? draft;
+        return (await (await engine(['requests', 'steps'])).myRequests()).find((r) => r.id === row.id) ?? draft;
       }),
 
     requestOvertime: (input) =>
       write(async ({ engine: e }) => {
         const draft = await e.requestOvertime(input);
-        const row = await rpc<{ id: string }>('submit_request', { p_organization_id: org, p_kind: draft.kind, p_payload: draft.payload });
+        const row = await rpc<{ id: string }>('submit_request', {
+          p_organization_id: org,
+          p_kind: draft.kind,
+          p_payload: draft.payload,
+        });
         refresh();
-        return (await (await engine()).myRequests()).find((r) => r.id === row.id) ?? draft;
+        return (await (await engine(['requests', 'steps'])).myRequests()).find((r) => r.id === row.id) ?? draft;
       }),
 
     decide: (id, decision, reason) =>
@@ -159,46 +281,18 @@ export function createLiveApi(options: LiveApiOptions): NForceApi {
       throw new ApiError('forbidden', 'Live timesheet submission is temporarily unavailable pending accounting validation.');
     },
 
-    createEmployee: (input) =>
+    createEmployee: (input) => saveEmployee(input),
+    updateEmployee: (id, patch) => saveEmployee(patch, id),
+    publishSchedule: (id, pattern) =>
       write(async ({ engine: e, data }) => {
-        const email = input.email?.trim() ?? '';
-        if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) throw new ApiError('invalid', 'Enter the email address of their NForce account.');
-        await e.createEmployee(input);
-        const row = await rpc<{ user_id: string }>('add_member_by_email', {
-          p_organization_id: org,
-          p_email: email,
-          p_role_key: input.role,
-          p_reports_to_user: input.managerId,
-          p_department_id: data.departmentIdOf.get(input.department) ?? null,
-          p_job_title: input.title.trim(),
+        if (!(await e.profile(id)).access.canSchedule) throw new ApiError('forbidden', 'Cannot change this schedule.');
+        const { start, end, restDays } = scheduleForSave(pattern);
+        await rpc('set_member_schedule', {
+          p_membership_id: membership(data, id),
+          p_shift_start: start,
+          p_shift_end: end,
+          p_rest_days: restDays,
         });
-        refresh();
-        const added = (await (await engine()).directory()).find((d) => d.person.id === row.user_id);
-        if (added === undefined) throw new ApiError('not_found', 'The employee was added, but you cannot see them in the directory.');
-        return added;
-      }),
-
-    updateEmployee: (id, patch) =>
-      write(async ({ engine: e, data }) => {
-        const before = data.dataset.people.find((p) => p.id === id);
-        if (before === undefined) throw new ApiError('not_found', 'That person is not in this organization.');
-        await e.updateEmployee(id, patch);
-        const mid = membership(data, id);
-        if (patch.role !== undefined && patch.role !== before.role) await rpc('assign_role', { p_membership_id: mid, p_role_key: patch.role });
-        if (patch.managerId !== undefined && patch.managerId !== before.managerId) {
-          await rpc('update_member', {
-            p_membership_id: mid,
-            p_reports_to: membership(data, patch.managerId),
-            p_department_id: before.departmentId === 'unassigned' ? null : before.departmentId,
-          });
-        }
-        if (patch.title !== undefined && patch.title.trim().length > 1 && patch.title.trim() !== before.title) {
-          await rpc('update_member_details', { p_membership_id: mid, p_job_title: patch.title.trim() });
-        }
-        refresh();
-        const updated = (await (await engine()).directory()).find((d) => d.person.id === id);
-        if (updated === undefined) throw new ApiError('not_found', 'That person is not in this organization.');
-        return updated;
       }),
 
     offboardEmployee: (id) =>

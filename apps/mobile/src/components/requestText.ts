@@ -9,7 +9,7 @@ export function describeRequest(item: ApprovalItem, i18n: I18n): { summary: stri
   const range = (a: string, b: string) => (a === b ? i18n.date(a as never) : `${i18n.date(a as never)} – ${i18n.date(b as never)}`);
   switch (p.kind) {
     case 'leave':
-      return { summary: i18n.t('approvals.leaveSummary', { type: p.leaveType, days: i18n.plural('timeoff.days', p.days) }), detail: range(p.start, p.end) };
+      return { summary: i18n.t('approvals.leaveSummary', { type: p.leaveType, days: i18n.plural('timeoff.days', p.days) }), detail: range(p.start, p.end) + (p.halfDay?' · '+i18n.t(`timeoff.${p.halfDay}`):'') };
     case 'day_off':
       return { summary: i18n.t('approvals.leaveSummary', { type: i18n.t('timeoff.kind.day_off'), days: i18n.plural('timeoff.days', p.days) }), detail: range(p.start, p.end) + (p.note !== undefined ? ` · ${p.note}` : '') };
     case 'overtime':
@@ -32,7 +32,7 @@ export function requestTitle(r: MyRequest, i18n: I18n): { title: string; subtitl
     case 'leave':
     case 'day_off': {
       const dates = p.start === p.end ? i18n.date(p.start) : `${i18n.date(p.start)} – ${i18n.date(p.end)}`;
-      return { title: p.kind === 'leave' ? p.leaveType : i18n.t('timeoff.kind.day_off'), subtitle: `${dates} · ${i18n.plural('timeoff.days', p.days)}`, start: p.start };
+      return { title: p.kind === 'leave' ? p.leaveType : i18n.t('timeoff.kind.day_off'), subtitle: `${dates}${p.kind==='leave'&&p.halfDay?' · '+i18n.t(`timeoff.${p.halfDay}`):''} · ${i18n.plural('timeoff.days', p.days)}`, start: p.start };
     }
     case 'overtime':
       return { title: i18n.t('approvals.kind.overtime'), subtitle: `${i18n.date(p.date)} · ${formatDuration(p.minutes)}`, start: p.date };

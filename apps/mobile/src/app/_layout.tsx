@@ -7,6 +7,7 @@ import { useEffect, useMemo } from 'react';
 import { View } from 'react-native';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 
+import { Recovery } from '@/components/Recovery';
 import { ErrorState } from '@/components/Screen';
 import { queryClient, resetSession } from '@/data/queries';
 import { liveConfigured } from '@/data/supabase';
@@ -57,6 +58,7 @@ function AppShell() {
   const { t: tr } = useI18n();
   const hydrated = usePreferencesHydrated();
   const backend = usePreference('backend');
+  const recovery = useBackend(s=>s.recovery);
   const auth = useBackend((s) => s.auth);
   const workspaceCount = useBackend((s) => s.workspaces?.length);
   const live = liveConfigured && backend === 'live';
@@ -69,11 +71,11 @@ function AppShell() {
 
   // Send people to sign-in or workspace setup (and back) as their state changes.
   useEffect(() => {
-    if (!hydrated || resolving) return;
+    if (!hydrated || resolving || recovery) return;
     if (needsSignIn && at !== 'sign-in') router.replace('/sign-in');
     else if (needsWorkspace && at !== 'create-workspace') router.replace('/create-workspace');
     else if (inApp && (at === 'sign-in' || at === 'create-workspace')) router.replace('/');
-  }, [hydrated, resolving, needsSignIn, needsWorkspace, inApp, at]);
+  }, [hydrated, resolving, recovery, needsSignIn, needsWorkspace, inApp, at]);
 
   useEffect(() => {
     void SystemUI.setBackgroundColorAsync(t.colors.background).catch(() => undefined);
@@ -98,6 +100,7 @@ function AppShell() {
     };
   }, [t]);
 
+  if (hydrated && recovery) return <Recovery/>;
   if (!hydrated || resolving) return <View style={{ flex: 1, backgroundColor: t.colors.background }} />;
 
   return (

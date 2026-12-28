@@ -12,7 +12,11 @@ export function useStackOptions() {
   const t = useTheme();
   return useMemo(
     () =>
-      t.flavor === 'ios'
+      Platform.OS==='web'
+        ? {headerStyle:{backgroundColor:t.colors.surface}, headerShadowVisible:true,headerTitleAlign:'left' as const,
+           headerTitleStyle:{fontSize:18,fontWeight:'600' as const,color:t.colors.text},headerTintColor:t.colors.primary,
+           contentStyle:{backgroundColor:t.colors.background}}
+        : t.flavor === 'ios'
         ? {
             headerLargeTitleEnabled: true,
             // Native iOS insets content under the translucent bar; web cannot.

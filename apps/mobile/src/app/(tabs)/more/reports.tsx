@@ -1,3 +1,5 @@
+import { OrganizationTime } from '@/components/OrganizationTime';
+import { isLive } from '@/state/backend';
 import { formatDuration, toCsv } from '@nforce/core';
 import { router } from 'expo-router';
 import { useMemo, useState } from 'react';
@@ -39,6 +41,7 @@ export default function ReportsScreen() {
       </Screen>
     );
   }
+  if(isLive() && session.data.role==='executive')return <OrganizationTime/>;
   return session.data.reports.executive ? <ExecutiveDashboard /> : <PersonalReport />;
 }
 

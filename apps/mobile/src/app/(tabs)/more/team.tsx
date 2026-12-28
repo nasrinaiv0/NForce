@@ -34,7 +34,7 @@ type SortKey = string;
 
 /**
  * Team attendance in the viewer's scope: a supervisor sees their reporting
- * line, a manager their whole department. Scope is decided by the server.
+ * line, as does a manager. Scope is decided by the server.
  */
 export default function TeamScreen() {
   const t = useTheme();
@@ -59,7 +59,7 @@ export default function TeamScreen() {
     ],
   });
   const rows = list.apply(members.filter((m) => teamName === 'all' || (m.teamName ?? i18n.t('team.noTeam')) === teamName));
-  const open = (m: TeamMember) => router.push({ pathname: '/more/timesheets', params: { user: m.person.id } });
+  const open = (m: TeamMember) => router.push({ pathname: '/more/person/[id]', params: { id: m.person.id } });
   const statusPill = (m: TeamMember) => (
     <Pill label={m.lateByMinutes !== undefined && m.status === 'working' ? i18n.t('team.lateBy', { time: formatDuration(m.lateByMinutes) }) : i18n.t(`team.status.${m.status}`)} tone={m.lateByMinutes !== undefined && m.status === 'working' ? 'warning' : STATUS_TONE[m.status]} dot />
   );

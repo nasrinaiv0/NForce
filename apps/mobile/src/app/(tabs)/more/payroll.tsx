@@ -26,7 +26,7 @@ import { useResponsive } from '@/hooks/useResponsive';
 import { useI18n } from '@/i18n';
 import { exportCsv } from '@/lib/exportCsv';
 
-const FLAG_TONE: Readonly<Record<PayrollFlag, Tone>> = { timesheet_not_approved: 'danger', missed_punch: 'danger', unapproved_overtime: 'warning' };
+const FLAG_TONE: Readonly<Record<PayrollFlag, Tone>> = { time_review: 'danger', timesheet_not_approved: 'danger', missed_punch: 'danger', unapproved_overtime: 'warning' };
 type SortKey = string;
 
 /** Payroll preparation: approved hours by pay code, blockers, export and period lock. */
@@ -56,7 +56,7 @@ function DemoPayrollScreen() {
   const payroll = usePayroll(period);
   const lock = useLockPayroll();
   const p = payroll.data;
-  const blocked = (r: PayrollRow) => r.flags.includes('timesheet_not_approved') || r.flags.includes('missed_punch');
+  const blocked = (r: PayrollRow) => r.flags.includes('timesheet_not_approved') || r.flags.includes('missed_punch') || r.flags.includes('time_review');
   const fields = useMemo(() => payrollFields(i18n), [i18n]);
   const list = useListView({
     id: 'payroll',
@@ -86,7 +86,8 @@ function DemoPayrollScreen() {
     );
   }
   const codeMinutes = (r: PayrollRow, code: string) => r.lines.find((l) => l.code === code)?.minutes ?? 0;
-  const download = () =>
+  const needsReview = p.rows.some(r => r.flags.includes('time_review'));
+  const download = () => !needsReview &&
     void exportCsv(
       `nforce-payroll-${p.periodStart}.csv`,
       toCsv(p.rows, [
@@ -143,7 +144,7 @@ function DemoPayrollScreen() {
       )}
       <View style={styles.rowBetween}>
         <View style={styles.row}>
-          <Button title={i18n.t('reports.exportCsv')} icon="download" size="small" variant="tonal" onPress={download} />
+          <Button title={i18n.t('reports.exportCsv')} icon="download" size="small" variant="tonal" disabled={needsReview} onPress={download} />
           {!p.locked && (
             <Button
               title={i18n.t('payroll.lock')}

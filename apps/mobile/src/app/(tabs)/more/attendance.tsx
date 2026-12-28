@@ -1,3 +1,5 @@
+import { OrganizationTime } from '@/components/OrganizationTime';
+import { isLive } from '@/state/backend';
 import { addDays, formatDuration, toCsv } from '@nforce/core';
 import { router } from 'expo-router';
 import { useMemo, useState } from 'react';
@@ -38,7 +40,11 @@ export default function AttendanceScreen() {
   const [picked, setScope] = useState<ReportScope | undefined>(undefined);
   const scope = picked ?? defaultScope;
   const [weeks, setWeeks] = useState(4);
-  const report = useAttendanceReport(scope, weeks);
+  const aggregate=isLive()&&session.data?.role==='executive'&&scope==='org';
+  const report = useAttendanceReport(scope, weeks,!!session.data&&!aggregate);
+  if(aggregate)return <OrganizationTime personal={<SegmentedControl<ReportScope>
+    segments={(['org','me'] as const).map(s=>({value:s,label:i18n.t(`reports.scope.${s}`)}))}
+    value={scope} onChange={setScope}/>}/>;
   const r = report.data;
 
   return (

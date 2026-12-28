@@ -16,7 +16,13 @@ const ORG = 'b1000000-0000-0000-0000-000000000001';
 const NOW = new Date('2026-11-24T03:00:00Z'); // Tue 11:00 in Manila
 const U = (n: number) => `a0000000-0000-0000-0000-00000000000${n}`;
 const M = (n: number) => `c0000000-0000-0000-0000-00000000000${n}`;
-const workspace: Workspace = { organizationId: ORG, name: 'Bayside Logistics', timeZone: 'Asia/Manila', membershipId: M(1), role: 'owner' };
+const workspace: Workspace = {
+  organizationId: ORG,
+  name: 'Bayside Logistics',
+  timeZone: 'Asia/Manila',
+  membershipId: M(1),
+  role: 'owner',
+};
 
 const person = (n: number, name: string, role: string, boss: number | null, extra: Partial<DirectoryRow> = {}): DirectoryRow => ({
   user_id: U(n),
@@ -47,8 +53,24 @@ function rows(): LiveRows {
       person(5, 'Eve Santos', 'staff', 3, { status: 'ended' }),
     ],
     events: [
-      { id: 'e1', user_id: U(4), type: 'clock_in', occurred_at: '2026-11-23T14:02:00+00:00', source: 'mobile', idempotency_key: 'k-00000001', note: null },
-      { id: 'e2', user_id: U(4), type: 'clock_out', occurred_at: '2026-11-23T23:01:00+00:00', source: 'mobile', idempotency_key: 'k-00000002', note: null },
+      {
+        id: 'e1',
+        user_id: U(4),
+        type: 'clock_in',
+        occurred_at: '2026-11-23T14:02:00+00:00',
+        source: 'mobile',
+        idempotency_key: 'k-00000001',
+        note: null,
+      },
+      {
+        id: 'e2',
+        user_id: U(4),
+        type: 'clock_out',
+        occurred_at: '2026-11-23T23:01:00+00:00',
+        source: 'mobile',
+        idempotency_key: 'k-00000002',
+        note: null,
+      },
     ],
     requests: [
       {
@@ -61,8 +83,26 @@ function rows(): LiveRows {
       },
     ],
     steps: [
-      { request_id: 'r1', position: 2, level: 'manager', approver_id: U(2), status: 'waiting', decided_by: null, decided_at: null, reason: null },
-      { request_id: 'r1', position: 1, level: 'supervisor', approver_id: U(3), status: 'pending', decided_by: null, decided_at: null, reason: null },
+      {
+        request_id: 'r1',
+        position: 2,
+        level: 'manager',
+        approver_id: U(2),
+        status: 'waiting',
+        decided_by: null,
+        decided_at: null,
+        reason: null,
+      },
+      {
+        request_id: 'r1',
+        position: 1,
+        level: 'supervisor',
+        approver_id: U(3),
+        status: 'pending',
+        decided_by: null,
+        decided_at: null,
+        reason: null,
+      },
     ],
     sheets: [{ user_id: U(4), period_start: '2026-11-16', status: 'approved', version: 3 }],
     balances: [
@@ -74,11 +114,33 @@ function rows(): LiveRows {
       { key: 'vacation', name: 'Vacation', allow_half_days: true, min_notice_days: 3, max_consecutive_days: 15 },
     ],
     holidays: [{ date: '2026-11-30', kind: 'regular', name: 'Bonifacio Day' }],
-    workItems: [{ id: 'w1', assignee_id: U(4), created_by: U(3), title: 'Load truck 12', status: 'todo', priority: 'high', due: '2026-11-24' }],
+    workItems: [
+      { id: 'w1', assignee_id: U(4), created_by: U(3), title: 'Load truck 12', status: 'todo', priority: 'high', due: '2026-11-24' },
+    ],
     payrollPeriods: [{ period_start: '2026-11-09' }],
-    deals: [{ id: 'deal1', account_id: 'acc1', name: 'Port renewal', stage: 'proposal', amount_minor: '120000000', currency: 'PHP', owner_id: U(1), close_date: '2026-12-20' }],
+    deals: [
+      {
+        id: 'deal1',
+        account_id: 'acc1',
+        name: 'Port renewal',
+        stage: 'proposal',
+        amount_minor: '120000000',
+        currency: 'PHP',
+        owner_id: U(1),
+        close_date: '2026-12-20',
+      },
+    ],
     accounts: [{ id: 'acc1', name: 'Harbor Freight' }],
-    audit: [{ id: 7, actor_id: U(1), action: 'member.added', entity: 'membership', data: { role: 'staff' }, occurred_at: '2026-11-20T00:00:00Z' }],
+    audit: [
+      {
+        id: 7,
+        actor_id: U(1),
+        action: 'member.added',
+        entity: 'membership',
+        data: { role: 'staff' },
+        occurred_at: '2026-11-20T00:00:00Z',
+      },
+    ],
   };
 }
 
@@ -88,7 +150,13 @@ describe('mapping database rows', () => {
 
   it('maps people, night shifts, reporting lines and departures', () => {
     const dee = ds.people.find((p) => p.id === U(4));
-    expect(dee).toMatchObject({ name: 'Dee Lim', initials: 'DL', role: 'staff', managerId: U(3), shift: { start: [22, 0], end: [7, 0], night: true } });
+    expect(dee).toMatchObject({
+      name: 'Dee Lim',
+      initials: 'DL',
+      role: 'staff',
+      managerId: U(3),
+      shift: { start: [22, 0], end: [7, 0], night: true },
+    });
     expect(ds.people.find((p) => p.id === U(2))?.shift.night).toBeUndefined();
     expect(ds.offboarded).toEqual([U(5)]);
     expect(ds.departments.d1).toBe('Operations');
@@ -115,8 +183,13 @@ describe('database errors', () => {
     expect(e).toMatchObject({ code: 'self_approval', message: 'You cannot decide your own request' });
   });
   it('maps bare SQL states to app codes', () => {
-    expect(toApiError({ code: '42501', message: 'forbidden' })).toMatchObject({ code: 'forbidden', message: "You don't have access to do that." });
-    expect(toApiError({ code: '22023', message: 'invalid manager: choose an active member of this organization' })).toMatchObject({ code: 'invalid' });
+    expect(toApiError({ code: '42501', message: 'forbidden' })).toMatchObject({
+      code: 'forbidden',
+      message: "You don't have access to do that.",
+    });
+    expect(toApiError({ code: '22023', message: 'invalid manager: choose an active member of this organization' })).toMatchObject({
+      code: 'invalid',
+    });
     expect(toApiError({ code: '23514', message: 'reporting line would contain a cycle' })).toMatchObject({ code: 'invalid' });
   });
 });
@@ -162,7 +235,7 @@ function fakeClient(state: LiveRows, rpcs: Record<string, (args: Row) => RpcResu
   const client = {
     from: (t: string) => query(tables[t] ?? []),
     rpc: (fn: string, args: Row = {}) => {
-      if (fn === 'org_directory') return Promise.resolve({ data: state.directory, error: null });
+      if (fn === 'org_directory') return query(state.directory);
       calls.push({ fn, args });
       const r = rpcs[fn]?.(args) ?? {};
       return Promise.resolve({ data: r.data ?? null, error: r.error ?? null });
@@ -179,6 +252,29 @@ const make = (userId: string, rpcs?: Record<string, (args: Row) => RpcResult>) =
 };
 
 describe('live backend', () => {
+  it('refreshes concurrent edits on a second read', async () => {
+    const { api, state } = make(U(4));
+    expect((await api.tasks())[0]?.status).toBe('todo');
+    Object.assign(state.workItems[0]!, { status: 'done' });
+    expect((await api.tasks())[0]?.status).toBe('done');
+  });
+  it('reads durable notifications and persists read receipts across sessions', async () => {
+    const id = U(7);
+    let read = false;
+    const { client } = fakeClient(rows(), {
+      workforce_inbox: () => ({
+        data: [{ id, kind: 'approval_needed', at: NOW.toISOString(), params: { count: '1' }, read, href: '/more/approvals' }],
+      }),
+      mark_notifications_read: (args) => {
+        read = (args.p_ids as string[]).includes(id);
+        return { data: 1 };
+      },
+    });
+    const session = () => createLiveApi({ client, workspace, userId: U(3), now: () => NOW });
+    expect((await session().notifications())[0]).toMatchObject({ id, read: false });
+    await session().markNotificationsRead([id]);
+    expect((await session().notifications())[0]?.read).toBe(true);
+  });
   it('computes screens from the database rows', async () => {
     const { api } = make(U(4));
     const session = await api.session();
@@ -193,15 +289,48 @@ describe('live backend', () => {
     expect(sheet.days[0]?.nightMinutes).toBeGreaterThan(400);
   });
 
+  it('submits a missing overnight clock-out and denies a closed shift', async () => {
+    const data = rows();
+    const input = { date: '2026-11-23', requestedAt: '2026-11-23T23:04:00.000Z', note: 'Shift ended after handover' } as const;
+    await expect(
+      make(U(4), { submit_request: () => ({ error: { code: '22023', message: 'No matching open shift' } }) }).api.requestClockOut(
+        input,
+      ),
+    ).rejects.toMatchObject({ code: 'invalid' });
+    const { client, calls } = fakeClient(
+      { ...data, events: data.events.slice(0, 1) },
+      { submit_request: () => ({ data: { id: 'fix' } }) },
+    );
+    const api = createLiveApi({ client, workspace, userId: U(4), now: () => NOW });
+    await api.requestClockOut(input);
+    expect(calls[0]).toMatchObject({
+      fn: 'submit_request',
+      args: { p_kind: 'correction', p_payload: { kind: 'correction', ...input } },
+    });
+  });
+
   it('clocks in through record_attendance_event and reloads', async () => {
     const { api, calls, state } = make(U(3), {
       record_attendance_event: (a) => {
-        (state.events as unknown as Row[]).push({ id: 'e9', user_id: U(3), type: a.p_type, occurred_at: NOW.toISOString(), source: 'web', idempotency_key: a.p_idempotency_key, note: null });
+        (state.events as unknown as Row[]).push({
+          id: 'e9',
+          user_id: U(3),
+          type: a.p_type,
+          occurred_at: NOW.toISOString(),
+          source: 'web',
+          idempotency_key: a.p_idempotency_key,
+          note: null,
+        });
         return { data: {} };
       },
     });
     const snap = await api.clock('clock_in', 'key-12345678');
-    expect(calls).toEqual([{ fn: 'record_attendance_event', args: { p_organization_id: ORG, p_type: 'clock_in', p_idempotency_key: 'key-12345678', p_source: 'web' } }]);
+    expect(calls).toEqual([
+      {
+        fn: 'record_attendance_event',
+        args: { p_organization_id: ORG, p_type: 'clock_in', p_idempotency_key: 'key-12345678', p_source: 'web' },
+      },
+    ]);
     expect(snap.status).toBe('working');
   });
 
@@ -210,15 +339,24 @@ describe('live backend', () => {
     await api.requestTimeOff({ kind: 'leave', leaveTypeId: 'vacation', start: '2026-12-21', end: '2026-12-22' });
     expect(calls[0]).toEqual({
       fn: 'submit_request',
-      args: { p_organization_id: ORG, p_kind: 'leave', p_payload: { kind: 'leave', leaveTypeId: 'vacation', leaveType: 'Vacation', start: '2026-12-21', end: '2026-12-22', days: 2 } },
+      args: {
+        p_organization_id: ORG,
+        p_kind: 'leave',
+        p_payload: { kind: 'leave', leaveTypeId: 'vacation', leaveType: 'Vacation', start: '2026-12-21', end: '2026-12-22', days: 2 },
+      },
     });
   });
 
   it('checks a decision locally before calling decide_request, and surfaces database errors', async () => {
-    const { api, calls } = make(U(3), { decide_request: () => ({ error: { code: '42501', message: 'forbidden: you no longer have approval access for this person' } }) });
+    const { api, calls } = make(U(3), {
+      decide_request: () => ({ error: { code: '42501', message: 'forbidden: you no longer have approval access for this person' } }),
+    });
     await expect(api.decide('r1', 'return')).rejects.toMatchObject({ code: 'reason_required' });
     expect(calls).toEqual([]);
-    await expect(api.decide('r1', 'approve')).rejects.toMatchObject({ code: 'forbidden', message: 'You no longer have approval access for this person' });
+    await expect(api.decide('r1', 'approve')).rejects.toMatchObject({
+      code: 'forbidden',
+      message: 'You no longer have approval access for this person',
+    });
     expect(calls).toEqual([{ fn: 'decide_request', args: { p_request_id: 'r1', p_decision: 'approve', p_reason: null } }]);
   });
 
@@ -228,26 +366,197 @@ describe('live backend', () => {
     expect(calls).toEqual([]);
   });
 
-  it('updates role and reporting line with membership ids', async () => {
-    const { api, calls } = make(U(1));
-    await api.updateEmployee(UserId(U(4)), { role: 'supervisor', managerId: UserId(U(2)) });
+  it('saves one transfer and reloads the selected team and department from the directory', async () => {
+    const changes = { role: 'supervisor' as const, title: 'Dispatch lead', managerId: UserId(U(2)), departmentId: 'd2', teamId: 't2' };
+    const { api, calls, state } = make(U(1), {
+      save_employee: () => {
+        Object.assign(state.directory[3]!, {
+          department_id: 'd2',
+          department_name: 'Dispatch',
+          team_id: 't2',
+          team_name: 'Night',
+          role_key: 'supervisor',
+          job_title: 'Dispatch lead',
+          reports_to_user: U(2),
+        });
+        return { data: U(4) };
+      },
+    });
+    const saved = await api.updateEmployee(UserId(U(4)), changes);
     expect(calls).toEqual([
-      { fn: 'assign_role', args: { p_membership_id: M(4), p_role_key: 'supervisor' } },
-      { fn: 'update_member', args: { p_membership_id: M(4), p_reports_to: M(2), p_department_id: 'd1' } },
+      { fn: 'save_employee', args: { p_organization_id: ORG, p_membership_id: M(4), p_email: null, p_changes: changes } },
     ]);
+    expect(saved).toMatchObject({
+      teamName: 'Night',
+      teamId: 't2',
+      departmentKey: 'd2',
+      manager: { id: U(2) },
+      person: { title: 'Dispatch lead' },
+    });
+  });
+
+  it('discards the preview when a transfer fails and keeps explicit team removal distinct from omission', async () => {
+    const { api, calls } = make(U(1), { save_employee: () => ({ error: { code: '42501', message: 'forbidden' } }) });
+    await expect(api.updateEmployee(UserId(U(4)), { teamId: null, title: 'New title' })).rejects.toMatchObject({ code: 'forbidden' });
+    expect(calls[0]?.args.p_changes).toEqual({ teamId: null, title: 'New title' });
+    expect((await api.directory()).find((r) => r.person.id === U(4))?.person.title).toBe('staff title');
   });
 
   it('adds employees by account email and requires one', async () => {
-    const { api, calls } = make(U(1), { add_member_by_email: () => ({ data: { user_id: U(4) } }) });
-    const input = { name: 'Fay Uy', title: 'Dispatcher', role: 'staff' as const, managerId: UserId(U(3)), department: 'Operations' };
+    const { api, calls } = make(U(1), { save_employee: () => ({ data: U(4) }) });
+    const input = {
+      name: 'Fay Uy',
+      title: 'Dispatcher',
+      role: 'staff' as const,
+      managerId: UserId(U(3)),
+      departmentId: 'd1',
+      teamId: 't1',
+    };
     await expect(api.createEmployee(input)).rejects.toMatchObject({ code: 'invalid' });
     await api.createEmployee({ ...input, email: ' fay@example.com ' });
     expect(calls).toEqual([
       {
-        fn: 'add_member_by_email',
-        args: { p_organization_id: ORG, p_email: 'fay@example.com', p_role_key: 'staff', p_reports_to_user: U(3), p_department_id: 'd1', p_job_title: 'Dispatcher' },
+        fn: 'save_employee',
+        args: {
+          p_organization_id: ORG,
+          p_email: 'fay@example.com',
+          p_membership_id: null,
+          p_changes: { title: 'Dispatcher', role: 'staff', managerId: U(3), departmentId: 'd1', teamId: 't1' },
+        },
       },
     ]);
+  });
+
+  it('loads even empty units separately from the directory and submits inline creation in the same save', async () => {
+    const units = { departments: [{ id: 'd1', name: 'Operations' }], teams: [{ id: 't1', name: 'Empty', departmentId: 'd1' }] };
+    const { api, calls } = make(U(1), { employee_units: () => ({ data: units }), save_employee: () => ({ data: U(4) }) });
+    expect(await api.employeeUnits()).toEqual(units);
+    await api.updateEmployee(UserId(U(4)), { newDepartment: ' Delivery ', newTeam: ' West ' });
+    expect(calls.at(-1)?.args.p_changes).toEqual({ newDepartment: 'Delivery', newTeam: 'West' });
+  });
+
+  it('reads only actual private fields on demand and never synthesizes absent data', async () => {
+    const { api, calls } = make(U(1), {
+      employee_private_record: (a) => ({
+        data: a.p_user_id === U(4) ? { workEmail: 'dispatch@example.test', hireDate: '2024-05-25', employeeId: 'EMP4' } : null,
+      }),
+    });
+    await api.directory();
+    expect(calls).toEqual([]);
+    const profile = await api.profile(UserId(U(4)));
+    expect(profile.workEmail).toBe('dispatch@example.test');
+    expect(profile.sensitive).toEqual({ employeeId: 'EMP4', hireDate: '2024-05-25', tenureMonths: 29, governmentIds: [] });
+    const absent = await api.profile(UserId(U(2)));
+    expect(absent.sensitive).toBeUndefined();
+    expect(absent.workEmail).toBe('—');
+    const manager = make(U(2));
+    expect((await manager.api.profile(UserId(U(4)))).sensitive).toBeUndefined();
+    expect(manager.calls).toEqual([]);
+  });
+
+  it('keeps HR data out of group fields and sends an authorized record with the same transfer', async () => {
+    const { api, calls } = make(U(1), { save_employee: () => ({ data: U(4) }) });
+    const record = { employeeId: 'EMP4', mobile: '123', workEmail: 'dispatch@example.test' };
+    await api.updateEmployee(UserId(U(4)), { record, teamId: null });
+    expect(calls).toEqual([
+      {
+        fn: 'save_employee',
+        args: { p_organization_id: ORG, p_membership_id: M(4), p_email: null, p_changes: { record, teamId: null } },
+      },
+    ]);
+  });
+
+  it('rejects an invalid or over-broad private projection and never forwards malformed HR edits', async () => {
+    const { api, calls } = make(U(1), { employee_private_record: () => ({ data: { employeeId: 'E4', salary: 40000 } }) });
+    await expect(api.profile(UserId(U(4)))).rejects.toMatchObject({ code: 'invalid_record' });
+    await expect(api.updateEmployee(UserId(U(4)), { record: { hireDate: '2026-02-30' } })).rejects.toMatchObject({
+      code: 'invalid_record',
+    });
+    expect(calls.map((c) => c.fn)).toEqual(['employee_private_record']);
+  });
+
+  it('uses stable IDs even when the caller supplies legacy team and department names', async () => {
+    const units = { departments: [{ id: 'd1', name: 'Operations' }], teams: [{ id: 't1', name: 'East', departmentId: 'd1' }] };
+    const { api, calls } = make(U(1), { employee_units: () => ({ data: units }), save_employee: () => ({ data: U(4) }) });
+    await api.updateEmployee(UserId(U(4)), { department: 'Operations', teamName: 'East' });
+    expect(calls.at(-1)?.args.p_changes).toEqual({ departmentId: 'd1', teamId: 't1' });
+    await expect(api.updateEmployee(UserId(U(4)), { department: 'Missing' })).rejects.toMatchObject({ code: 'invalid' });
+  });
+
+  it('offers, lists and cancels an in-app invitation without exposing the token to the issuer', async () => {
+    const { employeeInvitations } = await import('@/data/employeeInvitations');
+    const offer = { id: M(2), email: 'join@example.test', title: 'Dispatcher', role: 'staff', expiresAt: '2026-12-30T00:00:00+00:00' };
+    const { client, calls } = fakeClient(rows(), {
+      create_employee_invitation: () => ({ data: M(2) }),
+      pending_employee_invitations: () => ({ data: [offer] }),
+    });
+    const invitations = employeeInvitations(client);
+    await invitations.create(ORG, {
+      email: ' join@example.test ',
+      role: 'staff',
+      title: ' Dispatcher ',
+      managerId: UserId(U(2)),
+      newDepartment: 'Cargo',
+      newTeam: 'Evening',
+    });
+    expect(await invitations.pending(ORG)).toEqual([offer]);
+    await invitations.revoke(ORG, M(2));
+    expect(calls).toEqual([
+      {
+        fn: 'create_employee_invitation',
+        args: {
+          p_organization_id: ORG,
+          p_email: 'join@example.test',
+          p_changes: { role: 'staff', title: 'Dispatcher', managerId: U(2), newDepartment: 'Cargo', newTeam: 'Evening' },
+        },
+      },
+      { fn: 'pending_employee_invitations', args: { p_organization_id: ORG } },
+      { fn: 'revoke_employee_invitation', args: { p_organization_id: ORG, p_id: M(2) } },
+    ]);
+  });
+
+  it('claims the verified account’s offer with no workspace or client-provided email', async () => {
+    const { employeeInvitations } = await import('@/data/employeeInvitations');
+    const offer = {
+      token: M(6),
+      organizationName: 'Example',
+      title: 'Dispatcher',
+      role: 'staff',
+      expiresAt: '2026-12-30T00:00:00+00:00',
+    };
+    const { client, calls } = fakeClient(rows(), {
+      my_employee_invitations: () => ({ data: [offer] }),
+      accept_employee_invitation: (a) => (a.p_token === M(6) ? { data: ORG } : { error: { code: '42501', message: 'forbidden' } }),
+    });
+    const invitations = employeeInvitations(client);
+    expect(await invitations.mine()).toEqual([offer]);
+    expect(await invitations.accept(M(6))).toBe(ORG);
+    expect(calls).toEqual([
+      { fn: 'my_employee_invitations', args: {} },
+      { fn: 'accept_employee_invitation', args: { p_token: M(6) } },
+    ]);
+    await expect(invitations.accept(M(7))).rejects.toMatchObject({ code: 'forbidden' });
+  });
+
+  it('publishes a scoped weekly schedule and reads the changed shifts after reload', async () => {
+    const { api, calls, state } = make(U(2), {
+      set_member_schedule: (a) => {
+        Object.assign(state.directory[3]!, { shift_start: a.p_shift_start, shift_end: a.p_shift_end, rest_days: a.p_rest_days });
+        return {};
+      },
+    });
+    const shift = { start: '21:30', end: '06:30', restDays: [7, 1] };
+    await api.publishSchedule(UserId(U(4)), shift);
+    expect(calls).toEqual([
+      {
+        fn: 'set_member_schedule',
+        args: { p_membership_id: M(4), p_shift_start: '21:30', p_shift_end: '06:30', p_rest_days: [1, 7] },
+      },
+    ]);
+    expect(await api.profile(UserId(U(4)))).toMatchObject({ shift: '21:30–06:30', restDays: [1, 7] });
+    const staff = make(U(4));
+    await expect(staff.api.publishSchedule(UserId(U(3)), shift)).rejects.toMatchObject({ code: 'forbidden' });
+    expect(staff.calls).toEqual([]);
   });
 
   it('offboards by membership and refuses people the viewer cannot manage', async () => {
@@ -260,12 +569,81 @@ describe('live backend', () => {
   });
 
   it('creates and completes tasks through the work item functions', async () => {
-    const row = { id: 'w2', title: 'Check manifests', status: 'todo', priority: 'normal', assignee_id: U(4), created_by: U(4), due: null };
-    const { api, calls } = make(U(4), { create_work_item: () => ({ data: row }), set_work_item_status: () => ({ data: { ...row, status: 'done' } }) });
-    expect(await api.createTask({ title: ' Check manifests ', priority: 'normal' })).toMatchObject({ id: 'w2', title: 'Check manifests' });
+    const row = {
+      id: 'w2',
+      title: 'Check manifests',
+      status: 'todo',
+      priority: 'normal',
+      assignee_id: U(4),
+      created_by: U(4),
+      due: null,
+    };
+    const { api, calls } = make(U(4), {
+      create_work_item: () => ({ data: row }),
+      set_work_item_status: () => ({ data: { ...row, status: 'done' } }),
+    });
+    expect(await api.createTask({ title: ' Check manifests ', priority: 'normal' })).toMatchObject({
+      id: 'w2',
+      title: 'Check manifests',
+    });
     expect((await api.setTaskDone('w2', true)).status).toBe('done');
     expect(calls.map((c) => c.fn)).toEqual(['create_work_item', 'set_work_item_status']);
     expect(calls[0]?.args).toEqual({ p_organization_id: ORG, p_title: 'Check manifests', p_priority: 'normal', p_due: null });
+  });
+
+  it('reads a full directory and the earlier comparison weeks without loading attendance for sign-in', async () => {
+    const state = rows();
+    const { client } = fakeClient({
+      ...state,
+      directory: [...state.directory, ...Array.from({ length: 1001 }, (_, i) => person(i + 9, 'Staff', 'staff', 3))],
+      events: [{ ...state.events[0]!, occurred_at: '2026-08-03T16:00:00Z' }],
+    });
+    const result = await fetchLiveRows(client, ORG, '2026-11-24');
+    expect(result.events).toHaveLength(1);
+    expect(result.directory).toHaveLength(1006);
+    const api = createLiveApi({
+      client: {
+        ...client,
+        from: () => {
+          throw Error('Unexpected table read');
+        },
+      } as unknown as SupabaseClient,
+      workspace,
+      userId: U(4),
+      now: () => NOW,
+    });
+    expect((await api.session()).role).toBe('staff');
+  });
+
+  it('preserves half shifts overnight and follows actual rest days and holidays', async () => {
+    const state = rows();
+    const date = '2026-11-28';
+    const input = { kind: 'leave', leaveTypeId: 'sick', start: date, end: date, halfDay: 'am' } as const;
+    const { client, calls } = fakeClient(
+      { ...state, directory: state.directory.map((p) => (p.user_id === U(4) ? { ...p, rest_days: [7, 1] } : p)) },
+      {
+        submit_request: (args) => {
+          (state.requests as LiveRows['requests'][number][]).push({
+            ...state.requests[0]!,
+            id: 'r9',
+            payload: args['p_payload'] as LiveRows['requests'][number]['payload'],
+            status: 'approved',
+          });
+          return { data: { id: 'r9' } };
+        },
+      },
+    );
+    const api = createLiveApi({ client, workspace, userId: U(4), now: () => NOW });
+    await expect(api.previewTimeOff({ ...input, start: '2026-12-07', end: '2026-12-07' })).rejects.toMatchObject({
+      code: 'no_working_days',
+    });
+    await api.requestTimeOff(input);
+    expect(calls[0]?.args['p_payload']).toMatchObject({ halfDay: 'am', days: 0.5 });
+    expect(await api.shifts(date, date)).toMatchObject([{ start: '2026-11-28T19:00:00.000Z', end: '2026-11-28T23:00:00.000Z' }]);
+    const staff = make(U(4)).api;
+    await expect(staff.previewTimeOff({ ...input, start: '2026-11-30', end: '2026-11-30' })).rejects.toMatchObject({
+      code: 'no_working_days',
+    });
   });
 
   it('pages through more than 1,000 rows', async () => {
@@ -289,9 +667,18 @@ describe('live backend', () => {
 // P0: live accounting stays closed even if a client has access to a workspace.
 describe('P0 accounting release gate', () => {
   it('denies live submission and locking without making a database call', async () => {
-    const client = new Proxy({}, { get: () => { throw new Error('Database must not be called'); } }) as SupabaseClient;
+    const client = new Proxy(
+      {},
+      {
+        get: () => {
+          throw new Error('Database must not be called');
+        },
+      },
+    ) as SupabaseClient;
     const api = createLiveApi({ client, workspace, userId: U(4), now: () => NOW });
-    await expect(api.timesheetAction('submit', '2026-11-23' as Parameters<typeof api.timesheetAction>[1])).rejects.toMatchObject({ code: 'forbidden' });
+    await expect(api.timesheetAction('submit', '2026-11-23' as Parameters<typeof api.timesheetAction>[1])).rejects.toMatchObject({
+      code: 'forbidden',
+    });
     await expect(api.lockPayroll('2026-11-23' as Parameters<typeof api.lockPayroll>[0])).rejects.toMatchObject({ code: 'forbidden' });
   });
 });

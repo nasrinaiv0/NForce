@@ -65,7 +65,7 @@ describe.each(ROLE_TEMPLATES.map((r) => [r]))('%s', (role) => {
     const me = (await api.session()).user.id;
     for (const entry of await api.directory()) {
       const access = (await api.profile(entry.person.id)).access;
-      if (entry.person.id === me) expect(access).toEqual({ canEdit: false, canChangeRole: false, canOffboard: false, assignableRoles: [] });
+      if (entry.person.id === me) expect(access).toEqual({ canEdit: false, canSchedule: false, canChangeRole: false, canOffboard: false, assignableRoles: [] });
       if (!access.canEdit) await rejects(api.updateEmployee(entry.person.id, { title: 'Changed title' }), entry.person.id === me ? 'self_management' : entry.role === 'owner' && ['hr'].includes(role) ? 'protected_member' : 'forbidden');
     }
   });
@@ -78,7 +78,7 @@ describe('HR cannot overreach', () => {
     await rejects(api.updateEmployee(UserId('u_elena'), { role: 'staff' }), 'escalation');
     await rejects(api.offboardEmployee(UserId('u_sofia')), 'protected_member');
     await rejects(api.updateEmployee(UserId('u_sofia'), { title: 'Founder' }), 'protected_member');
-    expect((await api.profile(UserId('u_sofia'))).access).toEqual({ canEdit: false, canChangeRole: false, canOffboard: false, assignableRoles: [] });
+    expect((await api.profile(UserId('u_sofia'))).access).toEqual({ canEdit: false, canSchedule: false, canChangeRole: false, canOffboard: false, assignableRoles: [] });
   });
 
   it('may still update an executive’s record and offboard them, and give staff only roles HR holds', async () => {

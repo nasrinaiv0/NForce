@@ -1,3 +1,5 @@
+import type { AuditWorkspace } from './auditWorkspace';
+import type { WorkforceApi } from './workforce';
 import type {
   ApprovalState,
   ApprovalStatus,
@@ -66,12 +68,34 @@ export interface SessionInfo {
   };
 }
 
+export interface EmployeeUnits {
+  readonly departments: readonly { id: string; name: string }[];
+  readonly teams: readonly { id: string; name: string; departmentId: string | null }[];
+}
+
+export interface WeeklySchedule {
+  readonly start: string;
+  readonly end: string;
+  readonly restDays: readonly number[];
+}
+
+export type EmployeeRecordField = 'employeeId' | 'workEmail' | 'mobile' | 'hireDate' | 'employmentType' | 'workArrangement'
+  | 'regularizedOn' | 'payGrade' | 'personalEmail' | 'birthday' | 'address' | 'emergencyName' | 'emergencyRelationship' | 'emergencyPhone';
+export type EmployeeRecordPatch = Partial<Record<EmployeeRecordField, string | null>>;
+
 export interface EmployeeInput {
-  readonly name: string;
+  /** Only used for demo hires. Live names come from the account profile. */
+  readonly name?: string;
   readonly title: string;
   readonly role: RoleTemplate;
   readonly managerId: UserId;
-  readonly department: string;
+  readonly departmentId?: string | null;
+  readonly teamId?: string | null;
+  readonly newDepartment?: string;
+  readonly newTeam?: string;
+  readonly record?: EmployeeRecordPatch;
+  /** Existing callers can still select an unambiguous unit by name. */
+  readonly department?: string;
   readonly teamName?: string;
   /** Sign-in email of the person's NForce account (required by the live backend). */
   readonly email?: string;
@@ -133,7 +157,7 @@ export type RequestKind = 'leave' | 'day_off' | 'overtime' | 'timesheet' | 'corr
 
 /** Structured (not pre-formatted) so every locale renders dates and units natively. */
 export type RequestPayload =
-  | { readonly kind: 'leave'; readonly leaveTypeId: string; readonly leaveType: string; readonly start: DateKey; readonly end: DateKey; readonly days: number; readonly note?: string }
+  | { readonly kind: 'leave'; readonly leaveTypeId: string; readonly leaveType: string; readonly halfDay?: 'am' | 'pm'; readonly start: DateKey; readonly end: DateKey; readonly days: number; readonly note?: string }
   | { readonly kind: 'day_off'; readonly start: DateKey; readonly end: DateKey; readonly days: number; readonly note?: string }
   | { readonly kind: 'overtime'; readonly date: DateKey; readonly minutes: number; readonly reason: string }
   | { readonly kind: 'timesheet'; readonly periodStart: DateKey; readonly minutes: number; readonly overtimeMinutes: number }
@@ -220,6 +244,7 @@ export interface TeamPulse {
 }
 
 export interface NewTaskInput {
+  readonly assigneeId?: UserId;
   readonly title: string;
   readonly due?: DateKey;
   readonly priority: TaskPriority;
@@ -293,6 +318,7 @@ export interface ExecutiveReport {
 export interface DirectoryEntry {
   readonly person: Person;
   readonly departmentKey?: string;
+  readonly teamId?: string;
   readonly role: RoleTemplate;
   readonly teamName?: string;
   readonly department: string;
@@ -323,7 +349,9 @@ export interface PersonProfile extends DirectoryEntry {
   readonly location: string;
   readonly shift: string;
   readonly restDays: readonly number[];
-  /** Work email (visible to everyone in the directory). */
+  readonly pattern?: WeeklySchedule;
+  readonly canViewRecord: boolean;
+  /** Live work addresses are confidential and may be unavailable. */
   readonly workEmail: string;
   /** Leave credits, used and pending: for the person and anyone with time-off access to them. */
   readonly leaveCredits?: readonly LeaveCredit[];
@@ -336,6 +364,7 @@ export interface PersonProfile extends DirectoryEntry {
   /** What the viewer may do to this person (server-computed; mirrors the RPC checks). */
   readonly access: {
     readonly canEdit: boolean;
+    readonly canSchedule: boolean;
     readonly canChangeRole: boolean;
     readonly canOffboard: boolean;
     /** Roles the viewer may give this person (empty when roles can't be changed). */
@@ -343,20 +372,20 @@ export interface PersonProfile extends DirectoryEntry {
   };
   /** Present only for the person themselves or people.view.sensitive holders (HR, owners). */
   readonly sensitive?: {
-    readonly employeeId: string;
-    readonly hireDate: DateKey;
+    readonly employeeId?: string;
+    readonly hireDate?: DateKey;
     /** Whole months since the hire date. */
-    readonly tenureMonths: number;
-    readonly employmentType: 'regular' | 'probationary' | 'project';
+    readonly tenureMonths?: number;
+    readonly employmentType?: 'regular' | 'probationary' | 'project';
     /** Date the person became a regular employee. */
     readonly regularizedOn?: DateKey;
-    readonly workArrangement: 'onsite' | 'hybrid' | 'remote';
-    readonly payGrade: string;
-    readonly birthday: DateKey;
-    readonly mobile: string;
-    readonly personalEmail: string;
-    readonly address: string;
-    readonly emergencyContact: { readonly name: string; readonly relationship: string; readonly phone: string };
+    readonly workArrangement?: 'onsite' | 'hybrid' | 'remote';
+    readonly payGrade?: string;
+    readonly birthday?: DateKey;
+    readonly mobile?: string;
+    readonly personalEmail?: string;
+    readonly address?: string;
+    readonly emergencyContact?: { readonly name?: string; readonly relationship?: string; readonly phone?: string };
     /** Government numbers, masked except the last digits. */
     readonly governmentIds: readonly { readonly kind: GovernmentIdKind; readonly masked: string }[];
   };
@@ -395,20 +424,22 @@ export interface NotificationItem {
   readonly href?: string;
 }
 
-export interface NForceApi {
+export interface NForceApi extends WorkforceApi, AuditWorkspace {
   session(): Promise<SessionInfo>;
   attendance(): Promise<AttendanceSnapshot>;
   clock(type: AttendanceEventType, idempotencyKey: string): Promise<AttendanceSnapshot>;
   shifts(from: DateKey, to: DateKey): Promise<Shift[]>;
   /** Schedules of everyone the viewer may see (themselves first), one cell per day. */
   teamSchedule(from: DateKey, to: DateKey): Promise<RosterRow[]>;
-  tasks(): Promise<Task[]>;
+  tasks(assigneeId?:UserId): Promise<Task[]>;
+  reassignTask(id:string,from:UserId,to:UserId):Promise<Task>;
   createTask(input: NewTaskInput): Promise<Task>;
   setTaskDone(id: string, done: boolean): Promise<Task>;
   balances(): Promise<LeaveBalance[]>;
   leaveTypes(): Promise<LeaveTypeInfo[]>;
   myRequests(): Promise<MyRequest[]>;
   previewTimeOff(input: TimeOffInput): Promise<{ days: number; balanceImpact: number; balanceAfter?: number }>;
+  requestClockOut(input:{date:DateKey;requestedAt:string;note:string}):Promise<void>;
   requestTimeOff(input: TimeOffInput): Promise<MyRequest>;
   requestOvertime(input: OvertimeInput): Promise<MyRequest>;
   approverPreview(): Promise<readonly ApprovalStepView[]>;
@@ -421,6 +452,8 @@ export interface NForceApi {
   attendanceReport(params: { scope: ReportScope; weeks?: number }): Promise<AttendanceReport>;
   executiveReport(params?: { weeks?: number }): Promise<ExecutiveReport>;
   directory(): Promise<DirectoryEntry[]>;
+  employeeUnits(): Promise<EmployeeUnits>;
+  publishSchedule(id: UserId, pattern: WeeklySchedule): Promise<void>;
   createEmployee(input: EmployeeInput): Promise<DirectoryEntry>;
   updateEmployee(id: UserId, patch: Partial<Omit<EmployeeInput, 'name'>>): Promise<DirectoryEntry>;
   offboardEmployee(id: UserId): Promise<void>;

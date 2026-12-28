@@ -27,7 +27,7 @@ export const Card = memo(function Card({
     backgroundColor: t.colors.surface,
     borderRadius: t.shape.card,
     padding: padded ? t.space.lg : 0,
-    borderCurve: 'continuous',
+    borderCurve: 'continuous', borderWidth: 1, borderColor:t.colors.separator,
   };
   if (onPress === undefined) return <View style={[base, style]}>{children}</View>;
   return (
@@ -80,7 +80,7 @@ export function ListSection({ title, footer, children }: { title?: string; foote
           {title}
         </Text>
       )}
-      <View style={{ backgroundColor: t.colors.surface, borderRadius: t.shape.card, overflow: 'hidden', borderCurve: 'continuous' }}>
+      <View style={{ backgroundColor: t.colors.surface, borderRadius: t.shape.card, overflow: 'hidden', borderCurve: 'continuous', borderWidth: 1, borderColor:t.colors.separator }}>
         {children}
       </View>
       {footer !== undefined && (
@@ -129,8 +129,8 @@ export const ListRow = memo(function ListRow({
       {leading}
       {icon !== undefined &&
         (ios ? (
-          <View style={[styles.iosIcon, { backgroundColor: tint }]}>
-            <Icon name={icon} size={17} color="#FFFFFF" weight="semibold" />
+          <View style={[styles.iosIcon, { backgroundColor: iconTint ? tint : t.colors.primaryContainer }]}>
+            <Icon name={icon} size={17} color={iconTint?"#FFFFFF":t.colors.primary} weight="semibold" />
           </View>
         ) : (
           <Icon name={icon} size={24} color={t.colors.textSecondary} />

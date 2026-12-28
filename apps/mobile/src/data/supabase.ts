@@ -28,6 +28,7 @@ export function supabase(): SupabaseClient {
       persistSession: nativeSessionStorage !== undefined,
       ...(nativeSessionStorage !== undefined ? { storage: nativeSessionStorage } : {}),
       autoRefreshToken: true,
+      flowType: Platform.OS === 'web' ? 'implicit' : 'pkce',
       // Email confirmation links land on the web app with the session in the URL.
       detectSessionInUrl: Platform.OS === 'web',
     },

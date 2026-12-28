@@ -1,13 +1,15 @@
-import { UserId, formatDuration, type ApprovalStatus, type DateKey } from '@nforce/core';
+import { addDays, isoWeekday, localDateKey, UserId, formatDuration, type DateKey } from '@nforce/core';
 import { Stack, router, useLocalSearchParams } from 'expo-router';
 import { useMemo, useState, type ReactNode } from 'react';
 import { StyleSheet, View } from 'react-native';
 
 import { Button } from '@/components/Button';
-import { Avatar, Meter, Pill, type Tone } from '@/components/Display';
+import { Avatar, Meter, Pill } from '@/components/Display';
 import { Icon, type IconName } from '@/components/Icon';
 import { ListControls, useListView } from '@/components/ListView';
-import { requestTitle } from '@/components/requestText';
+import { ReportProfile, useReports } from '@/components/MyTeam';
+import { MyRequestsTable } from '@/components/ApprovalTable';
+import { EmployeeSchedule } from '@/components/EmployeeSchedule';
 import { ErrorState, LoadingBlock, Screen } from '@/components/Screen';
 import { Card, SectionHeader } from '@/components/Surface';
 import { Text } from '@/components/Text';
@@ -20,7 +22,6 @@ import { useTheme } from '@/design/theme';
 import { useResponsive } from '@/hooks/useResponsive';
 import { useI18n, type I18n } from '@/i18n';
 
-const STATUS_TONE: Readonly<Record<ApprovalStatus, Tone>> = { pending: 'warning', approved: 'success', returned: 'danger', cancelled: 'neutral' };
 const LEAVE_HUES = ['#2F5BEA', '#1F9D61', '#8E44C9', '#C2410C'];
 
 /**
@@ -34,7 +35,14 @@ const LEAVE_HUES = ['#2F5BEA', '#1F9D61', '#8E44C9', '#C2410C'];
 export default function PersonScreen() {
   const i18n = useI18n();
   const { id } = useLocalSearchParams<{ id: string }>();
-  const profile = useProfile(UserId(String(id)));
+  const session = useSession();
+  const today = localDateKey(new Date(),session.data?.organization.timeZone??'UTC');
+  const roster=useReports(addDays(today,1-isoWeekday(today)));
+  const lead=['supervisor','manager','executive','operations'].includes(session.data?.role??'');
+  const limited=lead && !roster.isError && roster.data?.some(person=>person.userId===id);
+  const profile = useProfile(UserId(String(id)),!!session.data && !limited && !(lead && roster.isLoading));
+  if(lead && roster.isLoading)return <Screen><LoadingBlock/></Screen>;
+  if(limited && session.data)return <ReportProfile key={id} id={id} session={session.data}/>;
   const p = profile.data;
   if (profile.isError) {
     return (
@@ -134,7 +142,7 @@ function IdentityCard({ p, i18n }: { p: PersonProfile; i18n: I18n }) {
         </Text>
         <View style={[styles.row, isDesktop && styles.centerRow]}>
           <Pill label={i18n.t(`role.${p.role}`)} tone="primary" icon="shield" />
-          {p.sensitive !== undefined && <Pill label={p.sensitive.employeeId} tone="neutral" />}
+          {p.sensitive?.employeeId && <Pill label={p.sensitive.employeeId} tone="neutral" />}
         </View>
         <Text variant="footnote" color="textTertiary" style={isDesktop ? styles.textCenter : undefined}>
           {[p.department, p.teamName].filter(Boolean).join(' · ')}
@@ -150,7 +158,7 @@ function DetailsCard({ p, i18n }: { p: PersonProfile; i18n: I18n }) {
     <Card style={{ gap: 2 }}>
       <SectionHeader title={i18n.t('people.contact')} />
       <InfoRow icon="mail" label={i18n.t('people.workEmail')} value={p.workEmail} />
-      {p.sensitive !== undefined && <InfoRow icon="phone" label={i18n.t('people.mobile')} value={p.sensitive.mobile} />}
+      {p.sensitive?.mobile && <InfoRow icon="phone" label={i18n.t('people.mobile')} value={p.sensitive.mobile} />}
       <InfoRow icon="location" label={i18n.t('people.location')} value={p.location} />
       <InfoRow icon="clock" label={i18n.t('people.shift')} value={p.shift} />
       <InfoRow icon="restDay" label={i18n.t('people.restDays')} value={p.restDays.map(weekday).join(', ')} last />
@@ -179,14 +187,22 @@ function ManageCard({ p, i18n, isMe }: { p: PersonProfile; i18n: I18n; isMe: boo
   const session = useSession();
   const offboard = useOffboardEmployee();
   const [confirming, setConfirming] = useState(false);
-  const canSeeTimesheet = isMe || p.overtime !== undefined;
+  const [editing,setEditing] = useState(false);
+  const [saved,setSaved] = useState(false);
+  const role = session.data?.role;
+  const canSeeTimesheet = isMe || role==='payroll' ||
+    ((role==='manager'||role==='supervisor') && p.chain.some(x=>x.id===session.data?.user.id));
+  if (editing && p.pattern && p.access.canSchedule) return <EmployeeSchedule id={p.person.id} current={p.pattern}
+    zone={session.data?.organization.timeZone??'UTC'} onClose={done=>{setEditing(false);setSaved(done);}}/>;
   const managesPeople = session.data?.capabilities.managePeople === true || session.data?.capabilities.offboard === true;
   const blocked = !isMe && !p.access.canEdit && !p.access.canOffboard && managesPeople;
-  if (!canSeeTimesheet && !p.access.canEdit && !p.access.canOffboard && !blocked) return null;
+  if (!canSeeTimesheet && !p.access.canEdit && !p.access.canOffboard && !blocked && !p.access.canSchedule) return null;
   return (
     <Card style={{ gap: t.space.md }}>
       {(p.access.canEdit || p.access.canOffboard) && <Text variant="headline">{i18n.t('people.manage')}</Text>}
-      <View style={styles.row}>
+      {saved && <Text color="success">{i18n.t('people.schedule.saved')}</Text>}
+      <View style={[styles.row,{flexWrap:'wrap'}]}>
+        {p.access.canSchedule && p.pattern && <Button title={i18n.t('people.schedule.edit')} variant="tonal" size="small" icon="schedule" onPress={()=>setEditing(true)}/>}
         {canSeeTimesheet && (
           <Button title={i18n.t('timesheet.title')} icon="timesheets" variant="tonal" size="small" onPress={() => router.push({ pathname: '/more/timesheets', params: { user: p.person.id } })} />
         )}
@@ -329,13 +345,13 @@ function EmploymentCard({ p, i18n }: { p: PersonProfile; i18n: I18n }) {
         <Pill label={i18n.t('people.confidential')} tone="warning" icon="shield" />
       </View>
       <View style={styles.grid}>
-        <Field label={i18n.t('people.employeeId')} value={s.employeeId} />
-        <Field label={i18n.t('people.employmentType')} value={i18n.t(`people.type.${s.employmentType}`)} />
-        <Field label={i18n.t('people.hireDate')} value={i18n.date(s.hireDate, long)} />
-        <Field label={i18n.t('people.tenure')} value={i18n.t('people.tenureValue', { years: Math.floor(months / 12), months: months % 12 })} />
+        <Field label={i18n.t('people.employeeId')} value={s.employeeId ?? '—'} />
+        <Field label={i18n.t('people.employmentType')} value={s.employmentType ? i18n.t(`people.type.${s.employmentType}`) : '—'} />
+        <Field label={i18n.t('people.hireDate')} value={s.hireDate ? i18n.date(s.hireDate, long) : '—'} />
+        <Field label={i18n.t('people.tenure')} value={months === undefined ? '—' : i18n.t('people.tenureValue', { years: Math.floor(months / 12), months: months % 12 })} />
         <Field label={i18n.t('people.regularizedOn')} value={s.regularizedOn !== undefined ? i18n.date(s.regularizedOn, long) : '—'} />
-        <Field label={i18n.t('people.arrangement')} value={i18n.t(`people.arr.${s.workArrangement}`)} />
-        <Field label={i18n.t('people.payGrade')} value={s.payGrade} />
+        <Field label={i18n.t('people.arrangement')} value={s.workArrangement ? i18n.t(`people.arr.${s.workArrangement}`) : '—'} />
+        <Field label={i18n.t('people.payGrade')} value={s.payGrade ?? '—'} />
         <Field label={i18n.t('people.department')} value={p.department} />
       </View>
       <Text variant="caption" color="textTertiary">
@@ -353,10 +369,10 @@ function PersonalCard({ p, i18n }: { p: PersonProfile; i18n: I18n }) {
     <Card style={{ gap: t.space.sm }}>
       <SectionHeader title={i18n.t('people.personal')} />
       <View style={styles.grid}>
-        <Field label={i18n.t('people.birthday')} value={i18n.date(s.birthday, { month: 'long', day: 'numeric' })} />
-        <Field label={i18n.t('people.personalEmail')} value={s.personalEmail} />
-        <Field label={i18n.t('people.address')} value={s.address} />
-        <Field label={i18n.t('people.emergency')} value={`${s.emergencyContact.name} · ${s.emergencyContact.relationship}\n${s.emergencyContact.phone}`} />
+        <Field label={i18n.t('people.birthday')} value={s.birthday ? i18n.date(s.birthday, { month: 'long', day: 'numeric' }) : '—'} />
+        <Field label={i18n.t('people.personalEmail')} value={s.personalEmail ?? '—'} />
+        <Field label={i18n.t('people.address')} value={s.address ?? '—'} />
+        <Field label={i18n.t('people.emergency')} value={[s.emergencyContact?.name,s.emergencyContact?.relationship,s.emergencyContact?.phone].filter(Boolean).join(' · ') || '—'} />
       </View>
       <View style={[styles.divider, { backgroundColor: t.colors.separator }]} />
       <Text variant="footnote" weight="700" color="textSecondary">
@@ -384,22 +400,7 @@ function LeaveHistoryCard({ p, i18n }: { p: PersonProfile; i18n: I18n }) {
           {i18n.t('people.noLeave')}
         </Text>
       ) : (
-        items.map((r, idx) => {
-          const { title, subtitle } = requestTitle(r, i18n);
-          return (
-            <View key={r.id} style={[styles.rowBetween, styles.listRow, idx < items.length - 1 && { borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: t.colors.separator }]}>
-              <View style={{ flex: 1, gap: 2 }}>
-                <Text variant="subhead" weight="600">
-                  {title}
-                </Text>
-                <Text variant="footnote" color="textSecondary">
-                  {subtitle}
-                </Text>
-              </View>
-              <Pill label={i18n.t(`approvals.status.${r.status}`)} tone={STATUS_TONE[r.status]} />
-            </View>
-          );
-        })
+        <MyRequestsTable rows={items} person={p.person}/>
       )}
     </Card>
   );

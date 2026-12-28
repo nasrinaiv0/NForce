@@ -1,7 +1,7 @@
 const { chromium } = require('playwright');
 const assert = require('node:assert/strict');
 (async () => {
-  const browser = await chromium.launch({headless:true});
+  const browser = await chromium.launch({headless:true,executablePath:process.env.CHROMIUM_PATH || undefined});
   try {
     for (const [name, width, height] of [['small-phone',320,760],['phone',390,844],['desktop',1440,900]]) {
       const page = await browser.newPage({ viewport:{width,height}, locale:'en-US', reducedMotion:'reduce' });
@@ -28,7 +28,7 @@ const assert = require('node:assert/strict');
       assert.equal(errors.length,0,errors.join('\n'));
       assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 2),'no horizontal viewport overflow');
       console.log(name+' isolated web smoke passed');
-      await page.getByText('More',{exact:true}).first().click();
+      await page.getByText('More',{exact:true}).or(page.getByRole('link',{name:'More',exact:true})).first().click();
       await page.getByRole('button',{name:'Payroll',exact:true}).first().click({timeout:30000});
       await page.getByText('Monetary payroll review',{exact:true}).waitFor({timeout:30000});
       await page.getByText('Fictional example only — not real payroll.',{exact:true}).waitFor({timeout:10000});
@@ -83,7 +83,7 @@ const assert = require('node:assert/strict');
       await page.goto('http://127.0.0.1:8765/',{waitUntil:'domcontentloaded'});
       await page.getByText(/Good (morning|afternoon|evening)/i).first().waitFor({timeout:30000});
       await page.screenshot({path:'/tmp/nforce-browser/screenshots/role-'+role+'-home.png',fullPage:true});
-      await page.getByText('More',{exact:true}).first().click();
+      await page.getByText('More',{exact:true}).or(page.getByRole('link',{name:'More',exact:true})).first().click();
       await page.getByRole('button',{name:'Payroll',exact:true}).first().waitFor({timeout:30000});
       await page.screenshot({path:'/tmp/nforce-browser/screenshots/role-'+role+'-menu.png',fullPage:true});
       await page.getByRole('button',{name:'Payroll',exact:true}).first().click({timeout:30000});
@@ -179,7 +179,7 @@ const assert = require('node:assert/strict');
       await page.addInitScript(appearance=>localStorage.setItem('nforce.preferences.v2',JSON.stringify({backend:'demo',persona:'staff',locale:'en',appearance,reduceMotion:true})),appearance);
       await page.goto('http://127.0.0.1:8765/',{waitUntil:'domcontentloaded'});
       await page.getByText(/Good (morning|afternoon|evening)/i).first().waitFor({timeout:30000});
-      await page.getByText('More',{exact:true}).first().click();
+      await page.getByText('More',{exact:true}).or(page.getByRole('link',{name:'More',exact:true})).first().click();
       await page.getByRole('button',{name:'My profile',exact:true}).click();
       await page.getByRole('button',{name:'My payslip',exact:true}).click();
       await page.getByText('Payslip history',{exact:true}).waitFor({timeout:30000});

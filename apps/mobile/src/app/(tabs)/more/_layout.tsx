@@ -14,14 +14,16 @@ export default function MoreStack() {
       <Stack.Screen name="settings" options={{ title: personalNavigation[locale].settings }} />
       <Stack.Screen name="my-payslip" options={{ title: personalNavigation[locale].payslip }} />
       <Stack.Screen name="approvals" options={{ title: t('approvals.title') }} />
+      <Stack.Screen name="work" options={{ title: t('tabs.work') }} />
       <Stack.Screen name="team" options={{ title: t('module.team') }} />
       <Stack.Screen name="customize" options={{ title: t('customize.title') }} />
-      <Stack.Screen name="timesheets" options={{ title: t('timesheet.title') }} />
+      <Stack.Screen name="timesheets" options={{ title: t('module.timesheets') }} />
       <Stack.Screen name="timeoff" options={{ title: t('timeoff.title') }} />
       <Stack.Screen name="attendance" options={{ title: t('module.attendance') }} />
       <Stack.Screen name="reports" options={{ title: t('module.reports') }} />
       <Stack.Screen name="people" options={{ title: t('module.people') }} />
       <Stack.Screen name="person/[id]" options={{ title: '' }} />
+      <Stack.Screen name="payroll-audits" options={{ title: t('desk.audits') }} />
       <Stack.Screen name="payroll" options={{ title: t('module.payroll') }} />
       <Stack.Screen name="admin" options={{ title: t('module.admin') }} />
       <Stack.Screen name="crm" options={{ title: t('module.crm') }} />

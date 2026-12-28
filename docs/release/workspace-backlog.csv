@@ -1,0 +1,24 @@
+ID,Area,Status,Implemented work and next checks
+1,Choose a release branch,Candidate selected,Local redesign/manager-workspace from P1.5 at 62767d2. Release owner must select and merge the production branch.
+2,Keep fictional HR data out of live profiles,Implemented locally,Live profiles use authorized private data or empty fields. Demo details remain separate.
+3,Make organization attendance totals accurate,Implemented locally,Server executive totals include the full workforce. The nine-person attendance fixture returns nine person-days and 72 hours.
+4,Load the entire comparison period,Implemented locally,The adapter covers both eight-week windows with overnight margin in the organization time zone.
+5,Respect each employee’s shift pattern,Partial,Current weekly rest days and regular holidays apply in preview and SQL. Effective-dated rotating rosters remain open.
+6,Keep the working half of a shift,Implemented locally,"First or second half is retained. Preview, remaining shift and SQL day validation include overnight work."
+7,Refresh records changed by another user,Implemented locally,Coalesce only concurrent reads. Active queries poll and explicit refresh reloads. Hosted multi-session testing is pending.
+8,Finish account recovery,Needs hosted checks,"Password reset form, recovery-session checks and native PKCE return handling added. Verify allowed links, delivery and sign-in on each platform."
+9,Reconcile historical timesheets before locking,Partial,Weekly time reads include locked historical snapshots. Deltas block lock until reconciled. Validate all migrated periods in staging.
+10,Complete server-verified payroll close,Release gate,"Canonical reconciliation and lock safeguards retained. Live timesheet submission, final close and posting remain gated."
+11,Extend Philippine payroll beyond the test dates,Requires review,Independent statutory and year-boundary validation required before extending the current PH evidence windows.
+12,Finish payslip release and dispute corrections,Partial,"Independent payslip release, personal and team results, dispute tables and internal notices. Replacement of disputed revisions still requires controlled payroll processing."
+13,"Connect payments, filings and the general ledger",Open,"Bank payment and reconciliation, government filing and external general ledger integrations require approved providers and testing."
+14,Make employee onboarding and transfers complete,Implemented locally,"Verified-address invitation, acceptance, cancellation and atomic reporting, department and team transfers. No outgoing invitation email."
+15,Manage schedules and correct missed punches,Partial,Current weekly schedule publication and employee missing clock-out request implemented. Versioned future rosters and arbitrary punch edits remain open.
+16,Connect task assignment and CRM editing,Partial,"Profile tasks support assignment, follow-up and reassignment. Assignees complete work in Work. CRM creation, editing and comprehensive activity history remain open."
+17,Persist notifications and deliver reminders,Partial,"Tenant-scoped in-app notices and persistent read receipts. Automated escalation, push and email delivery remain open."
+18,Support offline clock recovery,Open,No durable offline clock queue. Verify recovery and deduplication under network loss before enabling offline punches.
+19,Make HR policies and records configurable,Partial,"Protected employee fields added. Policy history, accrual configuration, benefits, retention, clearance and acknowledgments remain open."
+20,Load only the data needed for each screen,Partial,"Directory is paginated and sign-in avoids loading the event history. Dedicated weekly, audit and summary queries added. Older screens retain bounded snapshots. Load testing remains open."
+21,"Verify real sign-in, access and mobile behavior",Needs hosted checks,"Local browser tests, simulated adapter and PostgreSQL shim only. Verify real authentication, RLS, mobile deep links, native storage and logout on devices."
+22,Establish operational and compliance readiness,Requires review,"Release owner to obtain restoration, incident-response, monitoring, privacy, accounting and legal evidence."
+23,Correct the implementation status and test claims,Implemented locally,"README and progress log distinguish measured local checks, production gates and unverified work."

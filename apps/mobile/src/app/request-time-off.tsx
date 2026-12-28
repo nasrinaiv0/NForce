@@ -32,7 +32,7 @@ export default function RequestTimeOff() {
   const [chosenType, setLeaveTypeId] = useState<string | undefined>(undefined);
   const leaveTypeId = chosenType ?? leaveTypes[0]?.id ?? 'vacation';
   const [range, setRange] = useState<DateRange>(initialStart !== undefined ? { start: initialStart } : {});
-  const [halfDay, setHalfDay] = useState(false);
+  const [halfDay, setHalfDay] = useState<'am'|'pm'>();
   const [note, setNote] = useState('');
   const submit = useRequestTimeOff();
 
@@ -49,7 +49,7 @@ export default function RequestTimeOff() {
           start: range.start,
           end,
           ...(kind === 'leave' ? { leaveTypeId } : {}),
-          ...(useHalfDay ? { halfDay: 'am' as const } : {}),
+          ...(useHalfDay ? { halfDay } : {}),
           ...(note.trim().length > 0 ? { note: note.trim() } : {}),
         };
 
@@ -109,7 +109,7 @@ export default function RequestTimeOff() {
         )}
         {kind === 'leave' && single && policy?.allowHalfDays === true && (
           <View style={styles.chips}>
-            <Chip label={i18n.t('timeoff.halfDay')} selected={halfDay} onPress={() => setHalfDay((v) => !v)} />
+            {(['am','pm'] as const).map(h=><Chip key={h} label={i18n.t(`timeoff.${h}`)} selected={halfDay===h} onPress={()=>setHalfDay(v=>v===h?undefined:h)} />)}
           </View>
         )}
       </Card>

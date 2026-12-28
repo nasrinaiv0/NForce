@@ -8,7 +8,7 @@ import type { ColorScheme, Flavor, Palette } from './tokens';
  */
 export const ACCENTS = {
   /** Brand: teal and navy from the NForce logo. */
-  nforce: { hue: 186, sat: 45 },
+  nforce: { hue: 177, sat: 78 },
   indigo: { hue: 231, sat: 100 },
   blue: { hue: 211, sat: 100 },
   teal: { hue: 178, sat: 80 },

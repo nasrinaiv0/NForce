@@ -59,19 +59,19 @@ export function GridTable<T>({
   const cell = (c: GridColumn<T>) => [styles.cell, { flexGrow: c.width, flexBasis: c.width, minWidth: c.width }, c.align === 'right' ? styles.right : c.align === 'center' ? styles.center : undefined];
 
   const header = (
-    <View style={[styles.row, styles.header, { backgroundColor: t.colors.fill, borderBottomColor: t.colors.separator }]} accessibilityRole="header">
+    <View style={[styles.row, styles.header, { backgroundColor: t.colors.fill, borderBottomColor: t.colors.separator }]} role="row">
       {columns.map((c) => {
         const active = c.sortKey !== undefined && sort?.key === c.sortKey;
         const label = (
           <View style={[styles.headerInner, c.align === 'right' && styles.headerRight]}>
-            <Text variant="caption" weight="700" color={active ? 'primary' : 'textSecondary'} numberOfLines={1} style={styles.headerText}>
+            <Text variant="caption" weight="700" color={active ? 'primary' : 'textSecondary'} numberOfLines={2} style={styles.headerText}>
               {c.title}
             </Text>
             {active && <Icon name={sort?.direction === 'asc' ? 'arrowUp' : 'arrowDown'} size={11} color={t.colors.primary} />}
           </View>
         );
         return (
-          <View key={c.key} style={cell(c)}>
+          <View role="columnheader" key={c.key} style={cell(c)}>
             {c.sortKey !== undefined && onSort !== undefined ? (
               <Touchable
                 feedback="none"
@@ -97,15 +97,15 @@ export function GridTable<T>({
   const body = rows.map((row, i) => {
     const tint = rowTint?.(row);
     const content = (
-      <View
+      <View role="row"
         style={[
-          styles.row,
+          styles.row, {minHeight:t.density==='compact'?46:58},
           tint !== undefined && { backgroundColor: tint },
           (i < rows.length - 1 || showFooter) && { borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: t.colors.separator },
         ]}
       >
         {columns.map((c) => (
-          <View key={c.key} style={cell(c)}>
+          <View role="cell" key={c.key} style={cell(c)}>
             {c.render(row)}
           </View>
         ))}
@@ -123,9 +123,9 @@ export function GridTable<T>({
   });
 
   const footer = showFooter ? (
-    <View style={[styles.row, styles.footer, { backgroundColor: t.colors.fill }]}>
+    <View role="row" style={[styles.row, styles.footer, { backgroundColor: t.colors.fill }]}>
       {columns.map((c) => (
-        <View key={c.key} style={cell(c)}>
+        <View role="cell" key={c.key} style={cell(c)}>
           {c.footer ?? null}
         </View>
       ))}
@@ -133,9 +133,9 @@ export function GridTable<T>({
   ) : null;
 
   return (
-    <View style={[{ backgroundColor: t.colors.surface, borderRadius: t.shape.card, overflow: 'hidden' }, style]} accessibilityLabel={caption}>
+    <View style={[{ backgroundColor: t.colors.surface, borderRadius: t.shape.card, overflow: 'hidden', borderColor:t.colors.separator, borderWidth:1 }, style]}>
       <ScrollView horizontal showsHorizontalScrollIndicator bounces={false} contentContainerStyle={{ flexGrow: 1 }}>
-        <View style={{ minWidth, flexGrow: 1 }}>
+        <View style={{ minWidth, flexGrow: 1 }} role="table" accessibilityLabel={caption}>
           {header}
           {rows.length === 0 && emptyLabel !== undefined ? (
             <Text variant="subhead" color="textSecondary" style={{ padding: t.space.lg }}>
@@ -162,10 +162,10 @@ export function NumCell({ value, strong = false, tone }: { value: string; strong
 }
 
 const styles = StyleSheet.create({
-  row: { flexDirection: 'row', alignItems: 'center', minHeight: 48, paddingHorizontal: 6 },
-  header: { minHeight: 38, borderBottomWidth: StyleSheet.hairlineWidth },
+  row: { flexDirection: 'row', alignItems: 'center', minHeight: 48, paddingHorizontal: 8 },
+  header: { minHeight: 43, borderBottomWidth: StyleSheet.hairlineWidth },
   footer: { minHeight: 44 },
-  headerText: { textTransform: 'uppercase', letterSpacing: 0.4 },
+  headerText: { textTransform: 'uppercase', letterSpacing: 0.6, fontSize: 11 },
   headerInner: { flexDirection: 'row', alignItems: 'center', gap: 3 },
   headerRight: { justifyContent: 'flex-end' },
   cell: { paddingHorizontal: 8, paddingVertical: 6, justifyContent: 'center' },

@@ -20,3 +20,4 @@ export * from './crm/pipeline';
 export * from './access/roles';
 export * from './access/members';
 export * from './people/lifecycle';
+export * from './timesheet/authority';

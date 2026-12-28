@@ -1,7 +1,11 @@
+import { OrganizationTime } from '@/components/OrganizationTime';
+import { isLive } from '@/state/backend';
+import { hasTeamTab } from '@/data/workforce';
 import { bucketOf, formatClock, formatDuration, localDateKey, sessionTotals, zonedParts, type HomeWidget } from '@nforce/core';
 import { router } from 'expo-router';
 import { StyleSheet, View } from 'react-native';
 
+import { ApprovalQueue } from '@/components/ApprovalTable';
 import { Checkbox } from '@/components/Controls';
 import { DesktopHome } from '@/components/DesktopHome';
 import { Avatar, Meter, Pill } from '@/components/Display';
@@ -12,7 +16,6 @@ import { Card, SectionHeader } from '@/components/Surface';
 import { Text } from '@/components/Text';
 import { Touchable } from '@/components/Touchable';
 import {
-  useApprovals,
   useAttendance,
   useExecutiveReport,
   useBalances,
@@ -47,7 +50,7 @@ export default function HomeScreen() {
   if (isDesktop) {
     // Desktop: one compact, professional column.
     return (
-      <Screen onRefresh={() => queryClient.invalidateQueries({ queryKey: keys.all })} maxWidth={980} contentStyle={{ gap: t.space.lg }}>
+      <Screen onRefresh={() => queryClient.invalidateQueries({ queryKey: keys.all })} maxWidth={1220} contentStyle={{ gap: t.space.lg }}>
         <DesktopHome session={s} widgets={widgets} />
       </Screen>
     );
@@ -81,13 +84,13 @@ function Widget({ widget, session }: { widget: HomeWidget; session: SessionInfo 
     case 'clock':
       return <ClockWidget />;
     case 'approvals':
-      return <ApprovalsWidget />;
+      return <ApprovalQueue preview/>;
     case 'next_shift':
       return <NextShiftWidget session={session} />;
     case 'team_pulse':
       return <TeamPulseWidget />;
     case 'org_metrics':
-      return <OrgMetricsWidget />;
+      return isLive() && session.role==='executive'?<OrganizationTime compact/>:<OrgMetricsWidget />;
     case 'my_work':
       return <MyWorkWidget session={session} />;
     case 'balances':
@@ -162,39 +165,6 @@ function ClockWidget() {
         </Text>
       </View>
     </HeroCard>
-  );
-}
-
-function ApprovalsWidget() {
-  const t = useTheme();
-  const { t: tr, plural } = useI18n();
-  const approvals = useApprovals();
-  const data = approvals.data?.filter((a) => a.canDecide);
-  const count = data?.length ?? 0;
-  return (
-    <Card onPress={() => router.navigate('/more/approvals')} accessibilityLabel={tr('home.approvalsTitle')} style={{ gap: t.space.md }}>
-      <View style={styles.rowBetween}>
-        <View style={[styles.rowCenter, { gap: t.space.sm }]}>
-          <View style={[styles.iconBubble, { backgroundColor: t.colors.warningContainer }]}>
-            <Icon name="approvals" size={20} color={t.colors.warning} />
-          </View>
-          <Text variant="headline">{tr('home.approvalsTitle')}</Text>
-        </View>
-        {count > 0 && <Pill label={String(count)} tone="danger" />}
-      </View>
-      <Text variant="subhead" color="textSecondary">
-        {count > 0 ? plural('home.approvals', count) : tr('home.approvalsNone')}
-      </Text>
-      {count > 0 && (
-        <View style={styles.avatarStack}>
-          {data?.slice(0, 5).map((a, i) => (
-            <View key={a.id} style={[styles.stacked, { marginLeft: i === 0 ? 0 : -10, borderColor: t.colors.surface }]}>
-              <Avatar initials={a.requester.initials} hue={a.requester.hue} size={32} />
-            </View>
-          ))}
-        </View>
-      )}
-    </Card>
   );
 }
 
@@ -327,7 +297,7 @@ function MyWorkWidget({ session }: { session: SessionInfo }) {
   const focus = (data ?? []).filter((task) => ['overdue', 'today'].includes(bucketOf(task, today))).slice(0, 4);
   return (
     <View style={{ gap: t.space.md }}>
-      <SectionHeader title={tr('home.myWork')} action={{ label: tr('common.seeAll'), onPress: () => router.navigate('/work') }} />
+      <SectionHeader title={tr('home.myWork')} action={{ label: tr('common.seeAll'), onPress: () => router.navigate(hasTeamTab(session.role)?'/more/work':'/work') }} />
       <Card padded={false}>
         {focus.length === 0 ? (
           <View style={[styles.rowCenter, { padding: t.space.lg, gap: t.space.md }]}>

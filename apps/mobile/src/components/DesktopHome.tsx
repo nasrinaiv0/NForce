@@ -1,3 +1,5 @@
+import { OrganizationTime } from '@/components/OrganizationTime';
+import { isLive } from '@/state/backend';
 import {
   allowedActions,
   bucketOf,
@@ -13,7 +15,7 @@ import { router, type Href } from 'expo-router';
 import type { ReactNode } from 'react';
 import { StyleSheet, View } from 'react-native';
 
-import { useApprovals, useAttendance, useBalances, useExecutiveReport, useSetTaskDone, useShifts, useTasks, useTeamPulse } from '@/data/queries';
+import { useAttendance, useBalances, useExecutiveReport, useSetTaskDone, useShifts, useTasks, useTeamPulse } from '@/data/queries';
 import type { SessionInfo } from '@/data/types';
 import { useTheme } from '@/design/theme';
 import { useNow } from '@/hooks/useNow';
@@ -22,7 +24,8 @@ import { Button } from './Button';
 import { Checkbox } from './Controls';
 import { Avatar, Meter, Pill, type Tone } from './Display';
 import { Icon, type IconName } from './Icon';
-import { describeRequest } from './requestText';
+import { ApprovalQueue } from './ApprovalTable';
+import { usePendingCount } from '@/data/workforceQueries';
 import { Text } from './Text';
 import { Touchable } from './Touchable';
 
@@ -42,20 +45,18 @@ export function DesktopHome({ session, widgets }: { session: SessionInfo; widget
   const primary = next.includes('clock_in') ? 'clock_in' : next.includes('clock_out') ? 'clock_out' : undefined;
 
   return (
-    <View style={{ gap: t.space.lg }}>
+    <View style={{ gap: t.space.xxl }}>
       <View style={styles.header}>
         <View style={{ flex: 1 }}>
           <Text variant="caption" color="textSecondary" weight="600" style={styles.eyebrow}>
-            {i18n.date(localDateKey(now, tz), { weekday: 'long', month: 'long', day: 'numeric' })} · {session.organization.name}
+            {i18n.date(localDateKey(now, tz), { weekday: 'long', month: 'long', day: 'numeric' })}
           </Text>
-          <Text variant="title2" accessibilityRole="header">
+          <Text variant="title" accessibilityRole="header" style={{letterSpacing:-0.7}}>
             {i18n.t(greeting, { name: session.user.name.split(' ')[0] ?? session.user.name })}
           </Text>
         </View>
         <View style={styles.actions}>
-          {primary !== undefined && <Button title={i18n.t(`clock.${primary}`)} icon={primary === 'clock_in' ? 'login' : 'logout'} size="small" variant={primary === 'clock_in' ? 'filled' : 'tonal'} onPress={() => router.navigate('/clock')} />}
-          <Button title={i18n.t('timeoff.new')} icon="timeoff" size="small" variant="tonal" onPress={() => router.push('/request-time-off')} />
-          <Button title={i18n.t('work.new')} icon="add" size="small" variant="tonal" onPress={() => router.push('/new-task')} />
+          {primary !== undefined && <Button title={i18n.t(`clock.${primary}`)} icon={primary === 'clock_in' ? 'login' : 'logout'} size="regular" variant="filled" onPress={() => router.navigate('/clock')} />}
         </View>
       </View>
 
@@ -97,8 +98,7 @@ function SummaryStrip({ session, widgets }: { session: SessionInfo; widgets: rea
   const shifts = useShifts(today, 7);
   const nextShift = shifts.data?.find((s) => Date.parse(s.end) > now.getTime());
   const canApprove = session.modules.includes('approvals');
-  const approvals = useApprovals(canApprove);
-  const pending = (approvals.data ?? []).filter((a) => a.canDecide).length;
+  const pending = usePendingCount(canApprove);
   const balances = useBalances();
   const vacation = balances.data?.find((b) => b.leaveTypeId === 'vacation');
   const statusTone = status === 'working' ? t.colors.success : status === 'on_break' ? t.colors.warning : t.colors.textTertiary;
@@ -109,7 +109,7 @@ function SummaryStrip({ session, widgets }: { session: SessionInfo; widgets: rea
       key: 'status',
       label: i18n.t('home.clockTitle'),
       value: (
-        <Text variant="headline" tabular>
+        <Text variant="title2" tabular>
           {formatClock(Math.floor(worked / 1000))}
         </Text>
       ),
@@ -128,7 +128,7 @@ function SummaryStrip({ session, widgets }: { session: SessionInfo; widgets: rea
       key: 'week',
       label: i18n.t('clock.thisWeek'),
       value: (
-        <Text variant="headline" tabular>
+        <Text variant="title2" tabular>
           {formatDuration(week)}
         </Text>
       ),
@@ -142,7 +142,7 @@ function SummaryStrip({ session, widgets }: { session: SessionInfo; widgets: rea
             key: 'approvals',
             label: i18n.t('home.approvalsTitle'),
             value: (
-              <Text variant="headline" tabular color={pending > 0 ? 'warning' : 'text'}>
+              <Text variant="title2" tabular color={pending > 0 ? 'warning' : 'text'}>
                 {i18n.number(pending)}
               </Text>
             ),
@@ -160,7 +160,7 @@ function SummaryStrip({ session, widgets }: { session: SessionInfo; widgets: rea
       key: 'shift',
       label: i18n.t('home.nextShift'),
       value: (
-        <Text variant="headline" tabular numberOfLines={1}>
+        <Text variant="title2" tabular numberOfLines={1}>
           {nextShift === undefined ? '—' : i18n.time(nextShift.start, tz)}
         </Text>
       ),
@@ -178,7 +178,7 @@ function SummaryStrip({ session, widgets }: { session: SessionInfo; widgets: rea
             key: 'leave',
             label: vacation.name,
             value: (
-              <Text variant="headline" tabular>
+              <Text variant="title2" tabular>
                 {i18n.number(vacation.available)}
                 <Text variant="caption" color="textTertiary">{` / ${i18n.number(vacation.entitled)}`}</Text>
               </Text>
@@ -192,7 +192,7 @@ function SummaryStrip({ session, widgets }: { session: SessionInfo; widgets: rea
   ];
 
   return (
-    <View style={[styles.strip, { backgroundColor: t.colors.surface, borderRadius: t.shape.card - 6 }]}>
+    <View style={[styles.strip, { backgroundColor: t.colors.surface, borderRadius: t.shape.card, borderWidth:1,borderColor:t.colors.separator }]}>
       {cells.map((c, i) => (
         <Touchable
           key={c.key}
@@ -217,7 +217,7 @@ function SummaryStrip({ session, widgets }: { session: SessionInfo; widgets: rea
 function Panel({ title, icon, action, children }: { title: string; icon: IconName; action?: { label: string; href: Href }; children: ReactNode }) {
   const t = useTheme();
   return (
-    <View style={[styles.panel, { backgroundColor: t.colors.surface, borderRadius: t.shape.card - 6 }]}>
+    <View style={[styles.panel, { backgroundColor: t.colors.surface, borderRadius: t.shape.card, borderWidth:1,borderColor:t.colors.separator }]}>
       <View style={[styles.panelHead, { borderBottomColor: t.colors.separator }]}>
         <Icon name={icon} size={16} color={t.colors.primary} />
         <Text variant="subhead" weight="700" style={{ flex: 1 }} accessibilityRole="header">
@@ -263,54 +263,18 @@ function PanelFor({ widget, session }: { widget: HomeWidget; session: SessionInf
     case 'clock':
       return null; // covered by the summary strip
     case 'approvals':
-      return <ApprovalsPanel />;
+      return <ApprovalQueue preview/>;
     case 'next_shift':
       return <ShiftsPanel session={session} />;
     case 'team_pulse':
       return <TeamPanel />;
     case 'org_metrics':
-      return <OrgPanel />;
+      return isLive() && session.role==='executive'?<OrganizationTime compact/>:<OrgPanel />;
     case 'my_work':
       return <WorkPanel session={session} />;
     case 'balances':
       return <BalancesPanel />;
   }
-}
-
-const KIND_TONE: Readonly<Record<string, Tone>> = { timesheet: 'primary', leave: 'success', day_off: 'info', overtime: 'warning', correction: 'danger' };
-
-function ApprovalsPanel() {
-  const i18n = useI18n();
-  const now = useNow(60_000);
-  const approvals = useApprovals();
-  const items = (approvals.data ?? []).filter((a) => a.canDecide).sort((a, b) => a.submittedAt.localeCompare(b.submittedAt)).slice(0, 5);
-  const total = (approvals.data ?? []).filter((a) => a.canDecide).length;
-  return (
-    <Panel title={`${i18n.t('home.approvalsTitle')} · ${total}`} icon="approvals" action={{ label: i18n.t('common.seeAll'), href: '/more/approvals' }}>
-      {items.length === 0 ? (
-        <Empty text={i18n.t('home.approvalsNone')} />
-      ) : (
-        items.map((a, i) => {
-          const d = describeRequest(a, i18n);
-          return (
-            <Row key={a.id} last={i === items.length - 1} onPress={() => router.navigate('/more/approvals')} label={`${a.requester.name}, ${d.summary}`}>
-              <Avatar initials={a.requester.initials} hue={a.requester.hue} size={28} />
-              <Text variant="subhead" weight="600" style={styles.name} numberOfLines={1}>
-                {a.requester.name}
-              </Text>
-              <Text variant="footnote" color="textSecondary" style={{ flex: 1 }} numberOfLines={1}>
-                {d.summary} · {d.detail}
-              </Text>
-              <Pill label={i18n.t(`approvals.kind.${a.kind}`)} tone={KIND_TONE[a.kind] ?? 'neutral'} />
-              <Text variant="caption" color="textTertiary" style={styles.time}>
-                {i18n.relative(a.submittedAt, now)}
-              </Text>
-            </Row>
-          );
-        })
-      )}
-    </Panel>
-  );
 }
 
 function ShiftsPanel({ session }: { session: SessionInfo }) {
@@ -480,10 +444,10 @@ const styles = StyleSheet.create({
   eyebrow: { textTransform: 'uppercase', letterSpacing: 0.6 },
   actions: { flexDirection: 'row', gap: 8, flexWrap: 'wrap' },
   strip: { flexDirection: 'row', overflow: 'hidden' },
-  cell: { flex: 1, paddingHorizontal: 16, paddingVertical: 12, gap: 4, minWidth: 0 },
+  cell: { flex: 1, paddingHorizontal: 16, paddingVertical: 17, gap: 6, minWidth: 0 },
   panel: { overflow: 'hidden' },
-  panelHead: { flexDirection: 'row', alignItems: 'center', gap: 8, paddingHorizontal: 16, paddingVertical: 10, borderBottomWidth: StyleSheet.hairlineWidth },
-  row: { flexDirection: 'row', alignItems: 'center', gap: 12, paddingHorizontal: 16, minHeight: 44, paddingVertical: 6 },
+  panelHead: { flexDirection: 'row', alignItems: 'center', gap: 8, paddingHorizontal: 16, paddingVertical: 16, borderBottomWidth: StyleSheet.hairlineWidth },
+  row: { flexDirection: 'row', alignItems: 'center', gap: 12, paddingHorizontal: 16, minHeight: 50, paddingVertical: 9 },
   name: { width: 150 },
   range: { width: 170 },
   time: { minWidth: 64, textAlign: 'right' },
