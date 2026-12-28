@@ -1,7 +1,9 @@
 import { DEAL_STAGES, STAGE_PROBABILITY, pipelineSummary, type Deal } from '@nforce/core';
-import { useMemo } from 'react';
+import { useMemo, useState } from 'react';
 import { ScrollView, StyleSheet, View } from 'react-native';
 
+import { Button } from '@/components/Button';
+import { DealPanel } from '@/components/OperationsPanel';
 import { KpiTile } from '@/components/Charts';
 import { ListControls, useListView } from '@/components/ListView';
 import { Pill, type Tone } from '@/components/Display';
@@ -9,7 +11,7 @@ import { ErrorState, LoadingBlock, Screen } from '@/components/Screen';
 import { Card } from '@/components/Surface';
 import { Text } from '@/components/Text';
 import { dealFields } from '@/data/listFields';
-import { errorMessage, useDeals } from '@/data/queries';
+import { errorMessage, useDeals, useSession } from '@/data/queries';
 import { useTheme } from '@/design/theme';
 import { useResponsive } from '@/hooks/useResponsive';
 import { useI18n, type I18n } from '@/i18n';
@@ -22,6 +24,8 @@ export default function CrmScreen() {
   const i18n = useI18n();
   const { isDesktop } = useResponsive();
   const deals = useDeals();
+  const manage = useSession().data?.capabilities.manageDeals === true;
+  const [editing, setEditing] = useState<Deal | null>();
   const list = useListView({
     id: 'crm',
     fields: useMemo(() => dealFields(i18n), [i18n]),
@@ -62,7 +66,7 @@ export default function CrmScreen() {
         </Text>
       </View>
       {list.map((d) => (
-        <Card key={d.id} style={{ gap: 4 }} accessibilityLabel={`${d.name}, ${d.account}, ${money(d.amountMinor)}`}>
+        <Card key={d.id} onPress={() => setEditing(d)} style={{ gap: 4 }} accessibilityLabel={`${d.name}, ${d.account}, ${money(d.amountMinor)}`}>
           <Text variant="subhead" weight="600" numberOfLines={2}>
             {d.name}
           </Text>
@@ -73,7 +77,7 @@ export default function CrmScreen() {
             {money(d.amountMinor)}
           </Text>
           <Text variant="caption" color="textTertiary">
-            {d.ownerName} · {i18n.date(d.closeDate as never, { month: 'short', day: 'numeric' })}
+            {d.ownerName} · {d.closeDate ? i18n.date(d.closeDate as never, { month: 'short', day: 'numeric' }) : '—'}
           </Text>
         </Card>
       ))}
@@ -88,9 +92,9 @@ export default function CrmScreen() {
         <KpiTile label={i18n.t('crm.winRate')} value={i18n.number(summary.winRate, { style: 'percent' })} />
       </View>
       <ListControls state={list} searchPlaceholder={i18n.t('list.search')} resultCount={shown.length} />
-      <Text variant="footnote" color="textSecondary">
-        {i18n.t('crm.readOnly')}
-      </Text>
+      {manage ? <Button title={i18n.t('crm.new')} size="small" style={{ alignSelf: 'flex-start' }} onPress={() => setEditing(null)} /> :
+        <Text variant="footnote" color="textSecondary">{i18n.t('crm.readOnly')}</Text>}
+      {editing !== undefined && <DealPanel deal={editing} manage={manage} close={() => setEditing(undefined)} />}
       {isDesktop ? (
         <View style={[styles.board, { gap: t.space.md }]}>{board.map((b) => column(b.stage, b.deals))}</View>
       ) : (

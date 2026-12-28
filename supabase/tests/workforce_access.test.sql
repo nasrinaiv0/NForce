@@ -235,6 +235,35 @@ end $$;
 reset role;
 select pg_temp.act_as(pg_temp.u('staff'));
 select pg_temp.raises($$ select * from public.report_attendance_summary(pg_temp.org(), pg_temp.today() - 30, pg_temp.today()) $$, '42501', 'staff cannot run organization reports');
+select pg_temp.raises($$ select public.save_crm_deal(pg_temp.org(),null,null,'Deal','Account',1500,current_date,'lead',null) $$,'42501','staff cannot write CRM');
+select pg_temp.raises($$ select public.save_future_holiday(pg_temp.org(),current_date+60,'Holiday','special',null,null) $$,'42501','staff cannot edit holidays');
+reset role;
+select pg_temp.act_as(pg_temp.u('owner'));
+do $$
+declare deal uuid;
+begin
+  deal:=public.save_crm_deal(pg_temp.org(),null,null,'Deal','Account',1500,current_date,'lead',null);
+  perform public.save_crm_deal(pg_temp.org(),deal,1,'Renewal','Account',1750,current_date,'proposal',null);
+  perform pg_temp.expect(jsonb_array_length(public.crm_deal_activity(pg_temp.org(),deal))=2,'deal activity');
+  perform pg_temp.raises(format('select public.save_crm_deal(pg_temp.org(),%L,1,''Deal'',''Account'',1500,current_date,''won'',null)',deal),'P0001','stale writes fail');
+  perform pg_temp.raises(format('select public.save_crm_deal(pg_temp.org(),%L,2,''Deal'',''Account'',1500,current_date,''lost'',null)',deal),'22023','loss requires reason');
+  perform public.move_deal(deal,'won');
+  perform pg_temp.expect((select version=3 from public.crm_deals where id=deal),'legacy moves advance version');
+  perform pg_temp.raises(format('select public.save_crm_deal(pg_temp.org(),%L,3,''Deal'',''Account'',1500,current_date,''lead'',null)',deal),'P0001','cannot reopen closed deal');
+end $$;
+select pg_temp.raises($$ select public.save_future_holiday(pg_temp.org(),current_date-1,'Holiday','special',null,null) $$,'22023','past holiday');
+select public.save_future_holiday(pg_temp.org(),current_date+60,'Holiday','special',null,null);
+select pg_temp.raises($$ select public.save_future_holiday(pg_temp.org(),current_date+60,'Holiday','special',null,null) $$,'P0001','stale holiday');
+select public.save_future_holiday(pg_temp.org(),current_date+60,'Updated','regular','Holiday','special');
 reset role;
 
+insert into public.approval_requests(id,organization_id,requester_id,kind,created_at)
+  values('e5000000-0000-0000-0000-000000000001',pg_temp.org(),pg_temp.u('staff'),'correction',now()-interval '2 days');
+insert into public.approval_steps(request_id,position,organization_id,level,approver_id,status)
+  values('e5000000-0000-0000-0000-000000000001',1,pg_temp.org(),'manager',pg_temp.u('mgr'),'pending');
+select pg_temp.act_as(pg_temp.u('mgr'));
+select public.workforce_inbox(pg_temp.org()) is not null;
+select public.workforce_inbox(pg_temp.org()) is not null;
+select pg_temp.expect((select count(*)=1 from public.notifications where reminder_date is not null and user_id=auth.uid()),'one daily approval reminder');
+reset role;
 rollback;

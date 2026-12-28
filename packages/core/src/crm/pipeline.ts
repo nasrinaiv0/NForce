@@ -16,6 +16,7 @@ export const STAGE_PROBABILITY: Readonly<Record<DealStage, number>> = {
 };
 
 export interface Deal {
+  readonly version?: number;
   readonly id: string;
   readonly name: string;
   readonly account: string;

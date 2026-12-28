@@ -252,6 +252,36 @@ const make = (userId: string, rpcs?: Record<string, (args: Row) => RpcResult>) =
 };
 
 describe('live backend', () => {
+  it('limits personal and selected employee reads before pagination', async () => {
+    const {client}=fakeClient(rows());
+    const own=await fetchLiveRows(client, ORG, '2026-11-24','Asia/Manila',['events','requests','balances'],U(3));
+    expect(own.events).toHaveLength(0);
+    expect(own.requests.every(r=>r.requester_id===U(3))).toBe(true);
+    expect(own.balances.every(b=>b.user_id===U(3))).toBe(true);
+    const report=await fetchLiveRows(client, ORG, '2026-11-24','Asia/Manila',['events'],U(4));
+    expect(report.events).toHaveLength(2);
+    expect(report.directory).toHaveLength(5);
+  });
+
+  it('loads the live calendar, preserves system attribution and forwards versioned edits',async()=>{
+    const state=rows();
+    const {client,calls}=fakeClient({...state,audit:[{id:1,actor_id:null,action:'sync',entity:'calendar',data:{},occurred_at:NOW.toISOString()}]},{
+      save_crm_deal:()=>({data:'saved-id'}),
+    });
+    const api=createLiveApi({client,workspace,userId:U(1),now:()=>NOW});
+    const admin=await api.admin();
+    expect(admin.audit[0]?.actor.name).toBe('System');
+    expect(admin.holidays[0]?.name).toBe('Bonifacio Day');
+    await api.saveLeavePolicy({...admin.policies[0]!,minNoticeDays:3});
+    await api.saveHoliday({date:'2027-04-01',kind:'special',name:'Observance'});
+    expect(await api.saveDeal({name:'Test',account:'Example',amountMinor:105,closeDate:'2027-01-01',stage:'qualified',id:'current',version:4})).toBe('saved-id');
+    expect(calls).toMatchObject([
+      {fn:'save_leave_policy',args:{p_organization_id:ORG,p_notice:3,p_version:1}},
+      {fn:'save_future_holiday',args:{p_organization_id:ORG,p_date:'2027-04-01',p_expected_name:null}},
+      {fn:'save_crm_deal',args:{p_organization_id:ORG,p_version:4,p_amount_minor:105}},
+    ]);
+  });
+
   it('refreshes concurrent edits on a second read', async () => {
     const { api, state } = make(U(4));
     expect((await api.tasks())[0]?.status).toBe('todo');
@@ -309,9 +339,43 @@ describe('live backend', () => {
     });
   });
 
-  it('clocks in through record_attendance_event and reloads', async () => {
+  it('preserves one interrupted intent across reloads, scoped by user and organization', async () => {
+    const first = make(U(3), {clock_for_actor: () => {throw new TypeError('Network unavailable');}});
+    await expect(first.api.clock('clock_in','offline-001')).rejects.toThrow();
+    const {api,calls} = make(U(3),{recover_clock_event:()=>({data:'pending'})});
+    expect(await api.pendingClock()).toEqual({type:'clock_in',key:'offline-001',at:NOW.toISOString()});
+    expect(await make(U(4)).api.pendingClock()).toBeNull();
+    expect(await createLiveApi({client:fakeClient(rows()).client,workspace:{...workspace,organizationId:'different'},userId:U(3)}).pendingClock()).toBeNull();
+    await expect(api.clock('clock_in','offline-002')).rejects.toThrow();
+    await expect(api.resolveClock('offline-002','send')).rejects.toThrow();
+    expect(await api.resolveClock('offline-001','send')).toBe('pending');
+    expect(calls).toEqual([{fn:'recover_clock_event',args:{p_organization_id:ORG,p_actor:U(3),p_key:'offline-001',p_type:'clock_in',p_device_time:NOW.toISOString()}}]);
+    expect(await api.pendingClock()).toBeNull();
+  });
+
+  it('keeps the receipt if the post-write refresh fails', async () => {
+    const data=rows();
+    const {client}=fakeClient({...data,directory:[]},{clock_for_actor:()=>({data:null})});
+    const api=createLiveApi({client,workspace,userId:U(3),now:()=>NOW});
+    await expect(api.clock('clock_in','clock-readback')).rejects.toThrow();
+    expect(await api.pendingClock()).toMatchObject({key:'clock-readback'});
+    expect(await make(U(3),{recover_clock_event:()=>({data:'recorded'})}).api.resolveClock('clock-readback','send')).toBe('recorded');
+  });
+
+  it('clears definitive refusals but preserves uncertain responses until confirmed or discarded', async () => {
+    const {api}=make(U(3),{clock_for_actor:()=>({error:{code:'42501',message:'forbidden'}})});
+    await expect(api.clock('clock_in','denied-001')).rejects.toThrow();
+    expect(await api.pendingClock()).toBeNull();
+    const lost=make(U(3),{clock_for_actor:()=>({error:{code:'',message:'Failed to fetch'}})});
+    await expect(lost.api.clock('clock_in','interrupted-002')).rejects.toThrow();
+    await expect(api.resolveClock('interrupted-002','send')).rejects.toThrow();
+    expect(await api.resolveClock('interrupted-002','discard')).toBe('discarded');
+    expect(await api.pendingClock()).toBeNull();
+  });
+
+  it('clocks in through the actor-bound attendance RPC and reloads', async () => {
     const { api, calls, state } = make(U(3), {
-      record_attendance_event: (a) => {
+      clock_for_actor: (a) => {
         (state.events as unknown as Row[]).push({
           id: 'e9',
           user_id: U(3),
@@ -327,8 +391,8 @@ describe('live backend', () => {
     const snap = await api.clock('clock_in', 'key-12345678');
     expect(calls).toEqual([
       {
-        fn: 'record_attendance_event',
-        args: { p_organization_id: ORG, p_type: 'clock_in', p_idempotency_key: 'key-12345678', p_source: 'web' },
+        fn: 'clock_for_actor',
+        args: { p_actor: U(3), p_organization_id: ORG, p_type: 'clock_in', p_idempotency_key: 'key-12345678', p_source: 'web' },
       },
     ]);
     expect(snap.status).toBe('working');

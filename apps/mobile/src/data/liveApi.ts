@@ -1,3 +1,4 @@
+import { clockRecovery } from './clockRecovery';
 import { loadPayrollAudits, finishPayrollAudit, requestPayrollRelease, approvePayrollRelease } from './payrollAudit';
 import { UserId, localDateKey, type DateKey, type Task } from '@nforce/core';
 import type { SupabaseClient } from '@supabase/supabase-js';
@@ -33,15 +34,16 @@ export function createLiveApi(options: LiveApiOptions): NForceApi {
   const { client, workspace } = options;
   const now = options.now ?? (() => new Date());
   const org = workspace.organizationId;
+  const interrupted = clockRecovery(org, options.userId);
   const source = options.source ?? 'mobile';
   // Coalesce overlapping reads only. A refetch must see changes made by other sessions.
   const loading = new Map<string, Promise<Loaded>>();
-  const load = (include?: readonly (keyof LiveRows)[]): Promise<Loaded> => {
-    const key = include?.join(',') ?? '*';
+  const load = (include?: readonly (keyof LiveRows)[], subject?: string): Promise<Loaded> => {
+    const key = (subject ?? '*') + '|' + (include?.join(',') ?? '*');
     const current = loading.get(key);
     if (current) return current;
     const request = (async () => {
-      const rows = await fetchLiveRows(client, org, localDateKey(now(), workspace.timeZone) as DateKey, workspace.timeZone, include);
+      const rows = await fetchLiveRows(client, org, localDateKey(now(), workspace.timeZone) as DateKey, workspace.timeZone, include, subject);
       const data = buildLiveData(rows, { workspace, userId: options.userId });
       const engine = createMockApi({ dataset: data.dataset, latencyMs: 0, now, getPersona: () => 'staff' });
       return { engine, data };
@@ -54,7 +56,8 @@ export function createLiveApi(options: LiveApiOptions): NForceApi {
   const refresh = () => {
     loading.clear();
   };
-  const engine = async (include?: readonly (keyof LiveRows)[]) => (await load(include)).engine;
+  const engine = async (include?: readonly (keyof LiveRows)[], subject?: string) => (await load(include, subject)).engine;
+  const personal = (include: readonly (keyof LiveRows)[]) => engine(include, options.userId);
 
   const rpc = async <T = unknown>(fn: string, args: Record<string, unknown>): Promise<T> => {
     const { data, error } = await client.rpc(fn, args);
@@ -62,8 +65,8 @@ export function createLiveApi(options: LiveApiOptions): NForceApi {
     return data as T;
   };
   /** Run a write; the snapshot always reloads afterwards (also on failure). */
-  const write = async <T>(work: (loaded: Loaded) => Promise<T>, include?: readonly (keyof LiveRows)[]): Promise<T> => {
-    const loaded = await load(include);
+  const write = async <T>(work: (loaded: Loaded) => Promise<T>, include?: readonly (keyof LiveRows)[], subject?: string): Promise<T> => {
+    const loaded = await load(include, subject);
     try {
       return await work(loaded);
     } finally {
@@ -118,14 +121,14 @@ export function createLiveApi(options: LiveApiOptions): NForceApi {
   return {
     // ------------------------------------------------------------ reads
     session: async () => (await engine([])).session(),
-    attendance: async () => (await engine(['holidays', 'requests', 'events'])).attendance(),
-    shifts: async (from, to) => (await engine(['holidays', 'requests'])).shifts(from, to),
+    attendance: async () => (await personal(['holidays', 'requests', 'events'])).attendance(),
+    shifts: async (from, to) => (await personal(['holidays', 'requests'])).shifts(from, to),
     teamSchedule: async (from, to) => (await engine(['holidays', 'requests'])).teamSchedule(from, to),
     tasks: async (id) => (await engine(['workItems'])).tasks(id),
-    balances: async () => (await engine(['balances', 'leaveTypes'])).balances(),
+    balances: async () => (await personal(['balances', 'leaveTypes'])).balances(),
     leaveTypes: async () => (await engine(['leaveTypes'])).leaveTypes(),
-    myRequests: async () => (await engine(['requests', 'steps'])).myRequests(),
-    previewTimeOff: async (input) => (await engine(['requests', 'holidays', 'balances', 'leaveTypes'])).previewTimeOff(input),
+    myRequests: async () => (await personal(['requests', 'steps'])).myRequests(),
+    previewTimeOff: async (input) => (await personal(['requests', 'holidays', 'balances', 'leaveTypes'])).previewTimeOff(input),
     approverPreview: async () => (await engine([])).approverPreview(),
     approvals: async () => (await engine(['requests', 'steps'])).approvals(),
     // Use targeted, server-scoped reads. A partial directory cannot establish a reporting chain.
@@ -165,20 +168,38 @@ export function createLiveApi(options: LiveApiOptions): NForceApi {
       refresh();
     },
     timesheet: async (params) => (await engine()).timesheet(params),
-    team: async () => (await engine()).team(),
-    teamPulse: async () => (await engine()).teamPulse(),
+    team: async () => (await engine(['events','holidays','requests'])).team(),
+    teamPulse: async () => (await engine(['events','holidays','requests','steps'])).teamPulse(),
     attendanceReport: async (params) => (await engine()).attendanceReport(params),
     executiveReport: async (params) => (await engine()).executiveReport(params),
     directory: async () => (await engine([])).directory(),
     employeeUnits,
     profile: async (userId) => {
-      const profile = await (await engine()).profile(userId);
+      const profile = await (await engine(['events','holidays','requests','steps','balances','leaveTypes'], userId)).profile(userId);
       if (!profile.canViewRecord) return profile;
       const record = await rpc('employee_private_record', { p_organization_id: org, p_user_id: userId });
       return withPrivateRecord(profile, record, localDateKey(now(), workspace.timeZone));
     },
     payroll: async (periodStart) => (await engine()).payroll(periodStart),
-    admin: async () => (await engine(['audit'])).admin(),
+    admin: async () => (await engine(['audit','holidays','leaveTypes'])).admin(),
+    saveLeavePolicy: async (p) => {
+      await rpc('save_leave_policy', {p_organization_id: org, p_key: p.id, p_version: p.version, p_annual_days: p.annualDays,
+        p_notice: p.minNoticeDays, p_max_days: p.maxConsecutiveDays, p_half_days: p.allowHalfDays});
+      refresh();
+    },
+    saveHoliday: async (h, prior) => {
+      await rpc('save_future_holiday', { p_organization_id: org, p_date: h.date, p_kind: h.kind, p_name: h.name,
+        p_expected_name: prior?.name ?? null, p_expected_kind: prior?.kind ?? null });
+      refresh();
+    },
+    saveDeal: async (d) => {
+      const id = await rpc<string>('save_crm_deal', { p_organization_id: org, p_id: d.id ?? null, p_version: d.version ?? null,
+        p_name: d.name, p_account: d.account, p_stage: d.stage, p_amount_minor: d.amountMinor,
+        p_close_date: d.closeDate, p_reason: d.reason ?? null });
+      refresh();
+      return id;
+    },
+    dealActivity: (id) => rpc('crm_deal_activity',{p_organization_id: org, p_id: id}),
     deals: async () => (await engine(['deals', 'accounts'])).deals(),
     notifications: () => rpc('workforce_inbox', { p_organization_id: org }),
     markNotificationsRead: async (ids) => {
@@ -186,21 +207,24 @@ export function createLiveApi(options: LiveApiOptions): NForceApi {
     },
 
     // ------------------------------------------------------------ writes
-    clock: (type, idempotencyKey) =>
-      write(
-        async ({ engine: e }) => {
-          await e.clock(type, idempotencyKey);
-          await rpc('record_attendance_event', {
-            p_organization_id: org,
-            p_type: type,
-            p_idempotency_key: idempotencyKey,
-            p_source: source,
-          });
-          refresh();
-          return (await engine(['holidays', 'requests', 'events'])).attendance();
-        },
-        ['holidays', 'requests', 'events'],
-      ),
+    pendingClock: interrupted.pending,
+    resolveClock: (key, mode) => interrupted.resolve(key, mode, async (r) => {
+      const result = await rpc<import('./types').ClockResolution>('recover_clock_event', {
+        p_organization_id: org, p_actor: options.userId, p_type: r.type, p_key: r.key, p_device_time: r.at,
+      });
+      refresh();
+      return result;
+    }),
+    clock: async (type, key) => {
+      // Avoid a full organization read before a time-sensitive server stamp.
+      return interrupted.send({ type, key, at: now().toISOString() }, async () => {
+        await rpc('clock_for_actor', { p_organization_id: org, p_actor: options.userId, p_type: type,
+          p_idempotency_key: key, p_source: source });
+      }, async () => {
+        refresh();
+        return (await personal(['holidays','requests','events'])).attendance();
+      });
+    },
 
     createTask: (input) =>
       write(
@@ -256,8 +280,8 @@ export function createLiveApi(options: LiveApiOptions): NForceApi {
           p_payload: draft.payload,
         });
         refresh();
-        return (await (await engine(['requests', 'steps'])).myRequests()).find((r) => r.id === row.id) ?? draft;
-      }),
+        return (await (await personal(['requests', 'steps'])).myRequests()).find((r) => r.id === row.id) ?? draft;
+      }, ['requests','holidays','balances','leaveTypes'], options.userId),
 
     requestOvertime: (input) =>
       write(async ({ engine: e }) => {
@@ -268,14 +292,14 @@ export function createLiveApi(options: LiveApiOptions): NForceApi {
           p_payload: draft.payload,
         });
         refresh();
-        return (await (await engine(['requests', 'steps'])).myRequests()).find((r) => r.id === row.id) ?? draft;
-      }),
+        return (await (await personal(['requests', 'steps'])).myRequests()).find((r) => r.id === row.id) ?? draft;
+      }, ['requests','holidays','events','sheets'], options.userId),
 
     decide: (id, decision, reason) =>
       write(async ({ engine: e }) => {
         await e.decide(id, decision, reason);
         await rpc('decide_request', { p_request_id: id, p_decision: decision, p_reason: reason ?? null });
-      }),
+      }, ['requests','steps','events','sheets','holidays','balances','leaveTypes']),
 
     timesheetAction: async () => {
       throw new ApiError('forbidden', 'Live timesheet submission is temporarily unavailable pending accounting validation.');
@@ -293,7 +317,7 @@ export function createLiveApi(options: LiveApiOptions): NForceApi {
           p_shift_end: end,
           p_rest_days: restDays,
         });
-      }),
+      }, []),
 
     offboardEmployee: (id) =>
       write(async ({ engine: e, data }) => {

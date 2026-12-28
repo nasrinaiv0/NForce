@@ -146,4 +146,41 @@ do $$ begin
 end $$;
 reset role;
 
+-- Delayed punches cannot be backdated directly into attendance.
+select pg_temp.act_as(pg_temp.u(4));
+select pg_temp.raises($$ select public.recover_clock_event(pg_temp.c('org'),pg_temp.u(2),'clock_in','recovery-001',now()-interval '1 hour') $$,
+  '42501','cannot send an interrupted action for another actor');
+select pg_temp.raises($$ select public.recover_clock_event(pg_temp.c('org'),pg_temp.u(4),'clock_in','recovery-001',now()+interval '1 hour') $$,
+  '22023','cannot send a future punch');
+select pg_temp.expect(public.recover_clock_event(pg_temp.c('org'),pg_temp.u(4),'clock_in','recovery-001',now()-interval '1 hour')='pending','delayed punch submitted');
+select pg_temp.expect(public.recover_clock_event(pg_temp.c('org'),pg_temp.u(4),'clock_in','recovery-001',now()-interval '1 hour')='pending','retry returns original');
+select pg_temp.raises($$ select public.record_attendance_event(pg_temp.c('org'),'clock_in','recovery-001') $$,
+  '23505','original delayed RPC cannot bypass pending review');
+insert into ctx select 'offline',id from public.approval_requests where requester_id=pg_temp.u(4) and status='pending' and kind='correction';
+select pg_temp.expect(not exists(select from public.attendance_events where idempotency_key='recovery-001'),'no event before approval');
+reset role;
+select pg_temp.act_as(pg_temp.u(2));
+select public.decide_request(pg_temp.c('offline'),'approve') is not null;
+reset role;
+select pg_temp.act_as(pg_temp.u(4));
+select pg_temp.expect((select count(*)=1 from public.attendance_events where idempotency_key='recovery-001' and source='correction'
+  and occurred_at=now()-interval '1 hour' and type='clock_in'),'approved event retains its timestamp exactly once');
+select pg_temp.expect(public.recover_clock_event(pg_temp.c('org'),pg_temp.u(4),'clock_in','recovery-001',now()-interval '1 hour')='recorded','lost acknowledgement recovers');
+select public.clock_for_actor(pg_temp.c('org'),pg_temp.u(4),'clock_out','recovery-002','web');
+select pg_temp.expect(public.recover_clock_event(pg_temp.c('org'),pg_temp.u(4),'clock_out','recovery-002',now())='recorded','normal punch committed before network loss');
+reset role;
+select pg_temp.act_as(pg_temp.u(4));
+select pg_temp.raises($$ select public.save_leave_policy(pg_temp.c('org'),'vacation',1,18,4,12,true) $$,
+ '42501','staff cannot change leave rules');
+reset role;
+select pg_temp.act_as(pg_temp.u(1));
+select public.save_leave_policy(pg_temp.c('org'),'vacation',1,18,4,12,true);
+select pg_temp.raises($$ select public.save_leave_policy(pg_temp.c('org'),'vacation',1,9,2,10,false) $$,'P0001','outdated policy revision');
+select pg_temp.expect((select available_days=15 from public.leave_balances where user_id=pg_temp.u(1) and leave_type='vacation'),'existing credits unchanged');
+select pg_temp.expect((select count(*)=1 from public.audit_events where action='leave.policy_updated' and data->'prior'->>'annual_days'='15.00'),'previous policy recorded');
+reset role;
+select pg_temp.act_as(pg_temp.u(4));
+select pg_temp.raises($$select public.submit_request(pg_temp.c('org'),'leave',jsonb_build_object('leaveTypeId','vacation',
+  'start',current_date+1,'end',current_date+1,'days',1))$$,'22023','server enforces notice period');
+reset role;
 rollback;

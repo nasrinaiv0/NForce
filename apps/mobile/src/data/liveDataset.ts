@@ -56,10 +56,10 @@ export interface RequestRow { id: string; requester_id: string; kind: RequestKin
 export interface StepRow { request_id: string; position: number; level: ApprovalStep['level']; approver_id: string; status: ApprovalStep['status']; decided_by: string | null; decided_at: string | null; reason: string | null }
 export interface SheetRow { user_id: string; period_start: string; status: TimesheetStatus; version: number }
 export interface BalanceRow { user_id: string; leave_type: string; available_days: number | string; entitled_days: number | string | null }
-export interface LeaveTypeRow { key: string; name: string; allow_half_days: boolean; min_notice_days: number; max_consecutive_days: number }
+export interface LeaveTypeRow { annual_days?: number | string; version?: number; key: string; name: string; allow_half_days: boolean; min_notice_days: number; max_consecutive_days: number }
 export interface HolidayRow { date: string; kind: HolidayKind; name: string }
 export interface WorkItemRow { id: string; assignee_id: string; created_by: string; title: string; status: TaskStatus; priority: TaskPriority; due: string | null }
-export interface DealRow { id: string; account_id: string; name: string; stage: DealStage; amount_minor: number | string; currency: string; owner_id: string | null; close_date: string | null }
+export interface DealRow { version?: number; id: string; account_id: string; name: string; stage: DealStage; amount_minor: number | string; currency: string; owner_id: string | null; close_date: string | null }
 export interface AuditRow { id: number | string; actor_id: string | null; action: string; entity: string; data: Record<string, unknown> | null; occurred_at: string }
 
 export interface LiveRows {
@@ -185,7 +185,8 @@ export function buildLiveData(rows: LiveRows, ctx: { readonly workspace: Workspa
     });
   }
 
-  const policies: LeavePolicy[] = rows.leaveTypes.map((t) => ({
+  const policies: (LeavePolicy & { annualDays:number; version:number })[] = rows.leaveTypes.map((t) => ({
+    annualDays: num(t.annual_days), version: t.version ?? 1,
     leaveTypeId: t.key,
     name: t.name,
     nonWorkingWeekdays: [6, 7],
@@ -215,6 +216,7 @@ export function buildLiveData(rows: LiveRows, ctx: { readonly workspace: Workspa
     account: accountName.get(d.account_id) ?? '—',
     ownerName: d.owner_id !== null ? nameOf.get(d.owner_id) ?? '—' : '—',
     stage: d.stage,
+    version: d.version ?? 1,
     amountMinor: num(d.amount_minor),
     currency: d.currency,
     closeDate: d.close_date ?? '',
@@ -248,7 +250,7 @@ export function buildLiveData(rows: LiveRows, ctx: { readonly workspace: Workspa
       tasks,
       lockedPeriods: rows.payrollPeriods.map((p) => p.period_start as DateKey),
       deals,
-      audit: rows.audit.map((a) => ({ id: String(a.id), at: a.occurred_at, actorId: UserId(a.actor_id ?? ctx.userId), action: a.action, detail: auditDetail(a) })),
+      audit: rows.audit.map((a) => ({ id: String(a.id), at: a.occurred_at, actorId: UserId(a.actor_id ?? 'system'), action: a.action, detail: auditDetail(a) })),
     },
     membershipOf: new Map(rows.directory.map((r) => [r.user_id, r.membership_id])),
     departmentIdOf: new Map(rows.directory.filter((r) => r.department_id !== null).map((r) => [r.department_name ?? '', r.department_id ?? ''])),
@@ -307,30 +309,44 @@ export async function fetchWorkspaces(client: SupabaseClient): Promise<Workspace
 
 /** Everything the screens need, limited by the server to what this person may see. */
 export async function fetchLiveRows(client: SupabaseClient, organizationId: string, today: DateKey, zone='UTC',
-  include?: readonly (keyof LiveRows)[]): Promise<LiveRows> {
+  include?: readonly (keyof LiveRows)[], subject?: string): Promise<LiveRows> {
   const org = organizationId;
   const needs = (key:keyof LiveRows) => !include || include.includes(key);
+  // Keep the directory for reporting relationships. Restrict high-volume
+  // records to the requested employee before any page limit applies.
   // Two eight-week windows plus enough context for overnight punches.
   const eventsSince = instantFromZoned(addDays(today, -7 * 17),0,0,zone).toISOString();
   const requestsSince = `${addDays(today, -400)}T00:00:00Z`;
   const [directory, events, requests, steps, sheets, balances, leaveTypes, holidays, workItems, payrollPeriods, deals, accounts, audit] = await Promise.all([
     paged<DirectoryRow>((a,b) => client.rpc('org_directory', { p_organization_id: org }).order('user_id').range(a,b)),
-    !needs('events') ? [] : paged<EventRow>((a, b) =>
-      client.from('attendance_events').select('id,user_id,type,occurred_at,source,idempotency_key,note').eq('organization_id', org).gte('occurred_at', eventsSince).order('occurred_at').order('id').range(a, b),
-    ),
-    !needs('requests') ? [] : paged<RequestRow>((a, b) =>
-      client.from('approval_requests').select('id,requester_id,kind,payload,status,created_at').eq('organization_id', org).gte('created_at', requestsSince).order('created_at').order('id').range(a, b),
-    ),
-    !needs('steps') ? [] : paged<StepRow>((a, b) =>
-      client.from('approval_steps').select('request_id,position,level,approver_id,status,decided_by,decided_at,reason').eq('organization_id', org).order('request_id').order('position').range(a, b),
-    ),
-    !needs('sheets') ? [] : paged<SheetRow>((a, b) => client.from('timesheets').select('user_id,period_start,status,version').eq('organization_id', org).order('period_start').order('user_id').range(a, b)),
-    !needs('balances') ? [] : paged<BalanceRow>((a, b) => client.from('leave_balances').select('user_id,leave_type,available_days,entitled_days').eq('organization_id', org).order('user_id').order('leave_type').range(a, b)),
-    !needs('leaveTypes') ? [] : paged<LeaveTypeRow>((a, b) => client.from('leave_types').select('key,name,allow_half_days,min_notice_days,max_consecutive_days').eq('organization_id', org).order('key').range(a, b)),
+    !needs('events') ? [] : paged<EventRow>((a, b) => {
+      const query = client.from('attendance_events').select('id,user_id,type,occurred_at,source,idempotency_key,note').eq('organization_id', org);
+      return (subject === undefined ? query : query.eq('user_id', subject)).gte('occurred_at', eventsSince).order('occurred_at').order('id').range(a, b);
+    }),
+    !needs('requests') ? [] : paged<RequestRow>((a, b) => {
+      const query = client.from('approval_requests').select('id,requester_id,kind,payload,status,created_at').eq('organization_id', org);
+      return (subject === undefined ? query : query.eq('requester_id', subject)).gte('created_at', requestsSince).order('created_at').order('id').range(a, b);
+    }),
+    !needs('steps') ? [] : paged<StepRow>((a, b) => {
+      const query = subject === undefined
+        ? client.from('approval_steps').select('request_id,position,level,approver_id,status,decided_by,decided_at,reason')
+        : client.from('approval_steps').select('request_id,position,level,approver_id,status,decided_by,decided_at,reason,approval_requests!inner(requester_id)')
+          .eq('approval_requests.requester_id',subject);
+      return query.eq('organization_id', org).order('request_id').order('position').range(a, b);
+    }),
+    !needs('sheets') ? [] : paged<SheetRow>((a, b) => {
+      const query = client.from('timesheets').select('user_id,period_start,status,version').eq('organization_id', org);
+      return (subject === undefined ? query : query.eq('user_id', subject)).order('period_start').order('user_id').range(a, b);
+    }),
+    !needs('balances') ? [] : paged<BalanceRow>((a, b) => {
+      const query = client.from('leave_balances').select('user_id,leave_type,available_days,entitled_days').eq('organization_id', org);
+      return (subject === undefined ? query : query.eq('user_id', subject)).order('user_id').order('leave_type').range(a, b);
+    }),
+    !needs('leaveTypes') ? [] : paged<LeaveTypeRow>((a, b) => client.from('leave_types').select('key,name,allow_half_days,min_notice_days,max_consecutive_days,annual_days,version').eq('organization_id', org).order('key').range(a, b)),
     !needs('holidays') ? [] : paged<HolidayRow>((a, b) => client.from('holidays').select('date,kind,name').eq('organization_id', org).order('date').range(a, b)),
     !needs('workItems') ? [] : paged<WorkItemRow>((a, b) => client.from('work_items').select('id,assignee_id,created_by,title,status,priority,due').eq('organization_id', org).order('created_at').order('id').range(a, b)),
     !needs('payrollPeriods') ? [] : paged<{ period_start: string }>((a, b) => client.from('payroll_periods').select('period_start').eq('organization_id', org).order('period_start').range(a, b)),
-    !needs('deals') ? [] : paged<DealRow>((a, b) => client.from('crm_deals').select('id,account_id,name,stage,amount_minor,currency,owner_id,close_date').eq('organization_id', org).order('id').range(a, b)),
+    !needs('deals') ? [] : paged<DealRow>((a, b) => client.from('crm_deals').select('id,version,account_id,name,stage,amount_minor,currency,owner_id,close_date').eq('organization_id', org).order('id').range(a, b)),
     !needs('accounts') ? [] : paged<{ id: string; name: string }>((a, b) => client.from('crm_accounts').select('id,name').eq('organization_id', org).order('id').range(a, b)),
     !needs('audit') ? [] : single(
       client.from('audit_events').select('id,actor_id,action,entity,data,occurred_at').eq('organization_id', org).order('occurred_at', { ascending: false }).limit(200) as unknown as PromiseLike<{

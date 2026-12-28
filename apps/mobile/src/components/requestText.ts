@@ -20,7 +20,7 @@ export function describeRequest(item: ApprovalItem, i18n: I18n): { summary: stri
         detail: `${i18n.t('approvals.weekOf', { date: i18n.date(p.periodStart, { month: 'short', day: 'numeric' }) })} · ${i18n.t('pay.overtime')} ${formatDuration(p.overtimeMinutes)}`,
       };
     case 'correction':
-      return { summary: i18n.t('approvals.missedClockOut'), detail: `${i18n.date(p.date)} · ${p.note}` };
+      return { summary: i18n.t(p.requestedAt ? 'approvals.missedClockOut' : 'approvals.kind.correction'), detail: `${i18n.date(p.date)} · ${p.note}` };
   }
 }
 
@@ -39,6 +39,6 @@ export function requestTitle(r: MyRequest, i18n: I18n): { title: string; subtitl
     case 'timesheet':
       return { title: i18n.t('approvals.kind.timesheet'), subtitle: i18n.t('approvals.weekOf', { date: i18n.date(p.periodStart) }), start: p.periodStart };
     case 'correction':
-      return { title: i18n.t('approvals.kind.correction'), subtitle: i18n.date(p.date), start: p.date };
+      return { title: i18n.t('approvals.kind.correction'), subtitle: p.requestedAt ? i18n.date(p.date) : p.note || i18n.date(p.date), start: p.date };
   }
 }

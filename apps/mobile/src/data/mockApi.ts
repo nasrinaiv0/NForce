@@ -2,6 +2,7 @@ import { hasTeamTab, requireWeek, type TeamReport } from './workforce';
 import { createDemoAudits } from './auditWorkspace';
 import { demoWorkforce } from './demoWorkforce';
 import {
+  isDateKey,
   DepartmentId,
   OrganizationId,
   PH_DEFAULT_PAY_POLICY,
@@ -129,7 +130,7 @@ export interface Dataset {
   readonly requests: readonly RequestRecord[];
   readonly sheets: readonly { readonly userId: UserId; readonly periodStart: DateKey; readonly state: SheetState }[];
   readonly balances: Readonly<Record<string, readonly LeaveBalance[]>>;
-  readonly policies: readonly LeavePolicy[];
+  readonly policies: readonly (LeavePolicy & { annualDays?: number; version?: number })[];
   readonly holidays: Readonly<Record<string, { readonly kind: HolidayKind; readonly name: string }>>;
   readonly tasks: readonly Task[];
   readonly lockedPeriods: readonly DateKey[];
@@ -293,8 +294,9 @@ export function createMockApi(options: MockApiOptions): NForceApi {
   const ORG_ID = ds?.organization.id ?? ORG;
   const ORG_NAME = ds?.organization.name ?? 'Northwind Logistics';
   const ZONE = ds?.organization.timeZone ?? TZ;
-  const HOLIDAYS = ds?.holidays ?? DEMO_HOLIDAYS;
-  const LEAVE_POLICIES = ds?.policies ?? POLICIES;
+  const HOLIDAYS = { ...(ds?.holidays ?? DEMO_HOLIDAYS) };
+  const LEAVE_POLICIES = ds ? ds.policies.map(p=>({...p,annualDays:p.annualDays ?? 0,version:p.version ?? 1})) :
+    POLICIES.map(p=>({...p,annualDays:p.leaveTypeId==='vacation'?15:p.leaveTypeId==='sick'?7:2,version:1}));
   const DEPARTMENTS = { ...(ds?.departments ?? DEPARTMENT_NAMES) };
 
   /** Mutable copy: people can be added, edited and offboarded. */
@@ -978,6 +980,11 @@ export function createMockApi(options: MockApiOptions): NForceApi {
     currency: 'PHP',
     closeDate: addDays(seedToday, Number(days)),
   }));
+  const history = new Map<string, import('./types').DealActivity[]>();
+  const logDeal = (deal: Deal, action: import('./types').DealActivity['action']) => {
+    history.set(deal.id, [{ at: now().toISOString(), action, stage: deal.stage }, ...(history.get(deal.id) ?? [])]);
+    audit(actor().id, 'crm.' + action, deal.id);
+  };
   const readNotifications = new Set<string>();
 
   const respond = async <T>(fn: () => T): Promise<T> => {
@@ -1022,6 +1029,8 @@ export function createMockApi(options: MockApiOptions): NForceApi {
             organization: hasOrgReports(me),
           },
           capabilities: {
+            manageDeals: authorize(s, 'crm.manage', { organizationId: ORG_ID }, now()).allowed,
+            manageSettings: authorize(s, 'admin.settings', { organizationId: ORG_ID }, now()).allowed,
             managePeople: authorize(s, 'people.manage', { organizationId: ORG_ID }, now()).allowed,
             offboard: authorize(s, 'people.offboard', { organizationId: ORG_ID }, now()).allowed,
             assignableRoles: assignableRoles(s, now()),
@@ -1038,6 +1047,8 @@ export function createMockApi(options: MockApiOptions): NForceApi {
         return snapshot(me);
       }),
 
+    pendingClock: async () => null,
+    resolveClock: async () => { throw new ApiError('not_found','No interrupted clock action.'); },
     clock: (type, idempotencyKey) =>
       respond(() => {
         const me = actor();
@@ -1279,7 +1290,7 @@ export function createMockApi(options: MockApiOptions): NForceApi {
         if (approved && (p.kind === 'leave' || p.kind === 'day_off')) {
           markLeave(requester.id,p);
         }
-        if (approved && p.kind === 'correction') {
+        if (approved && p.kind === 'correction' && p.requestedAt) {
           events.set(requester.id, [
             ...eventsOf(requester.id),
             { id: nextId('evt'), idempotencyKey: nextId('corr'), organizationId: ORG_ID, userId: requester.id, type: 'clock_out', occurredAt: p.requestedAt, source: 'correction', note: p.note },
@@ -1533,6 +1544,9 @@ export function createMockApi(options: MockApiOptions): NForceApi {
         });
         commitAssignment(assignment);
         replacePerson(p);
+        balances.set(p.id, LEAVE_POLICIES.filter(l=>l.annualDays>0).map((l,i)=>({
+          leaveTypeId:l.leaveTypeId,name:l.name,available:l.annualDays,entitled:l.annualDays,hue:[225,150,285][i]??225,
+        })));
         audit(me.id, 'member.added', `${name} · ${input.role}`);
         return directoryEntry(p);
       }),
@@ -1749,17 +1763,80 @@ export function createMockApi(options: MockApiOptions): NForceApi {
           audit: [...auditLog]
             .sort((a, b) => b.at.localeCompare(a.at))
             .slice(0, 150)
-            .map((e): AuditEntry => ({ id: e.id, at: e.at, actor: view(person(e.actorId)), action: e.action, detail: e.detail })),
+            .map((e): AuditEntry => ({ id: e.id, at: e.at, actor: byId.has(e.actorId) ? view(person(e.actorId)) :
+              {id:e.actorId,name:e.actorId==='system'?'System':'—',title:'',initials:'—',hue:0}, action: e.action, detail: e.detail })),
+          policies: LEAVE_POLICIES.map(p=>({id:p.leaveTypeId,name:p.name,annualDays:p.annualDays,allowHalfDays:p.allowHalfDays,
+            minNoticeDays:p.minNoticeDays,maxConsecutiveDays:p.maxConsecutiveDays,version:p.version})),
           holidays: Object.entries(HOLIDAYS).map(([date, h]) => ({ date: date as DateKey, kind: h.kind, name: h.name })),
           payPolicy: PH_DEFAULT_PAY_POLICY,
         };
       }),
 
+    saveLeavePolicy: (p) => respond(() => {
+      const me=actor();
+      if (!authorize(subjectOf(me),'admin.settings',{ organizationId: ORG_ID },now()).allowed)
+        throw new ApiError('forbidden','Cannot edit leave policies.');
+      const i=LEAVE_POLICIES.findIndex(l=>l.leaveTypeId===p.id);
+      const prior=LEAVE_POLICIES[i];
+      if (!prior || prior.version!==p.version) throw new ApiError('conflict','Reopen the current policy before saving.');
+      if (!Number.isInteger(p.annualDays*2) || !Number.isInteger(p.maxConsecutiveDays) || !Number.isInteger(p.minNoticeDays)
+          || p.annualDays<0 || p.annualDays>366 || p.maxConsecutiveDays<1 || p.maxConsecutiveDays>366 || p.minNoticeDays<0 || p.minNoticeDays>366)
+        throw new ApiError('invalid','Check the day limits.');
+      if (requests.some(r=>r.state.status==='pending' && r.payload.kind==='leave' && r.payload.leaveTypeId===p.id &&
+          ((!p.allowHalfDays && r.payload.halfDay) || r.payload.end >= addDays(r.payload.start,p.maxConsecutiveDays))))
+        throw new ApiError('conflict','Resolve outstanding requests affected by this rule first.');
+      LEAVE_POLICIES[i]={...prior,annualDays:p.annualDays,allowHalfDays:p.allowHalfDays,minNoticeDays:p.minNoticeDays,
+        maxConsecutiveDays:p.maxConsecutiveDays,version:p.version+1};
+      audit(me.id,'leave.policy_updated',prior.name);
+    }),
+    saveHoliday: (h, prior) => respond(() => {
+      const me = actor();
+      if (!authorize(subjectOf(me), 'admin.settings', { organizationId: ORG_ID }, now()).allowed)
+        throw new ApiError('forbidden', 'Cannot change holidays.');
+      if (!isDateKey(h.date) || h.date <= today() || !h.name.trim() || h.name.trim().length > 120)
+        throw new ApiError('invalid', 'Choose a future date and holiday name.');
+      const current = HOLIDAYS[h.date];
+      if (current?.name !== prior?.name || current?.kind !== prior?.kind)
+        throw new ApiError('conflict', 'Calendar changed. Reopen the date before saving.');
+      if ((current?.kind==='regular') !== (h.kind==='regular') && requests.some(r=>r.payload.kind==='leave' &&
+        (r.state.status==='pending'||r.state.status==='approved') && h.date>=r.payload.start && h.date<=r.payload.end))
+        throw new ApiError('conflict','Reconcile leave on this date before changing the calendar.');
+      HOLIDAYS[h.date] = { name: h.name.trim(), kind: h.kind };
+      audit(me.id, 'calendar.holiday_saved', h.date);
+    }),
+    dealActivity: (id) => respond(() => {
+      if (!authorize(subjectOf(actor()), 'crm.view', { organizationId: ORG_ID }, now()).allowed)
+        throw new ApiError('forbidden', 'Cannot view CRM.');
+      return [...(history.get(id) ?? [])];
+    }),
+    saveDeal: (input) => respond(() => {
+      const me = actor();
+      if (!authorize(subjectOf(me), 'crm.manage', { organizationId: ORG_ID }, now()).allowed)
+        throw new ApiError('forbidden', 'Cannot edit deals.');
+      const name = input.name.trim(), account = input.account.trim();
+      if (!name || !account || name.length > 200 || account.length > 200 || !isDateKey(input.closeDate)
+          || !Number.isSafeInteger(input.amountMinor) || input.amountMinor < 0)
+        throw new ApiError('invalid', 'Check the deal, account, amount and close date.');
+      const i = deals.findIndex((d) => d.id === input.id);
+      const prior = deals[i];
+      if (input.id && (!prior || (prior.version ?? 1) !== input.version))
+        throw new ApiError('conflict', 'Deal changed. Reopen it before saving.');
+      const result = moveDealRule({
+        id: prior?.id ?? nextId('dealNew'), version: prior ? (prior.version ?? 1)+1 : 1,
+        name, account, stage: prior?.stage ?? 'lead', ownerName: prior?.ownerName ?? me.name,
+        currency: prior?.currency ?? 'PHP', amountMinor: input.amountMinor, closeDate: input.closeDate,
+      }, input.stage, input.reason);
+      if (!result.ok) throw new ApiError(result.error.code, result.error.message);
+      if (prior) deals[i] = result.value;
+      else deals.push(result.value);
+      logDeal(result.value, prior ? 'deal_updated' : 'deal_created');
+      return result.value.id;
+    }),
     deals: () =>
       respond(() => {
         const me = actor();
         if (!authorize(subjectOf(me), 'crm.view', { organizationId: ORG_ID }, now()).allowed) throw new ApiError('forbidden', "You don't have access to CRM.");
-        return deals;
+        return [...deals];
       }),
 
     moveDeal: (id, stage, reason) =>
@@ -1771,9 +1848,10 @@ export function createMockApi(options: MockApiOptions): NForceApi {
         if (deal === undefined) throw new ApiError('not_found', 'That deal no longer exists.');
         const r = moveDealRule(deal, stage, reason);
         if (!r.ok) throw new ApiError(r.error.code, r.error.message);
-        deals[i] = r.value;
-        audit(me.id, 'crm.deal_moved', `${deal.name} → ${stage}`);
-        return r.value;
+        const moved = { ...r.value, version: (deal.version ?? 1) + 1 };
+        deals[i] = moved;
+        logDeal(moved, 'deal_moved');
+        return moved;
       }),
 
     notifications: () =>

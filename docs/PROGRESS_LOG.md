@@ -540,3 +540,54 @@ The design spans workforce, HR, work management, payroll review, identity, opera
 ## 2026-12-28 22:36 UTC — Source publication amendment
 
 OpenAI Codex, redesign/manager-workspace, parent 62767d25322b55a8fc9c74e6b740686d133c8e0c. The owner requested GitHub publication after local verification. The exact source set is the preceding list excluding all nine docs/screenshots/workspace PNGs. Those local evidence references describe the local package only. Automatic review declined publishing an unverified screenshot. This revision keeps all new images local, with usage instructions in README.md and reproducible browser checks in scripts/workforce-browser-smoke.cjs. This amendment and the preceding implementation share one source commit. No runtime changes since the recorded tests. Branch verification and CI follow publication. No approval to release, merge or run real payroll is implied.
+
+## 2026-12-28 22:53 UTC — Operations and attendance recovery
+
+**Contributor and scope** OpenAI Codex on `redesign/manager-workspace` after owner-directed publication of parent `ff709527558740232c88e9e2b1aae65f78d16bd2`. No PR. P0 operational safeguards on integrated P1.5. This continues the recorded workforce design and items 1, 15–21 and 23 in [the gap register](release/workspace-backlog.csv). The parent was fetched from GitHub and matched the local tree. No push workflow ran for it. GitHub Actions is configured for pull requests and main.
+
+**Changes and decisions**
+
+- Fix the live admin calendar omission and prevent audit records without an actor from naming the current viewer. Add future holiday maintenance, leave policy revisions and audited new-hire credit configuration for settings administrators. Preserve existing credits. Enforce positive minimum notice rules at submission. Reject holiday conflicts with leave, conflicting pending leave rule changes and stale writes.
+- Allow authorized owners to create and edit opportunities, associate accounts, move stages and see activity. Keep closed deals immutable, require a loss reason and preserve the executive's read-only view. The version check covers the older move function too.
+- Generate one in-app reminder per local day at inbox sync for approvals outstanding at least 24 hours. Filter high-volume personal and selected employee queries before pagination. Preserve reporting relationships and server permission checks.
+- Protect an interrupted clock intent with an organization and actor scoped receipt. As a conservative default the original committed event wins. Otherwise the user can request review of the device timestamp. Only the final authorized approval of a privately linked request may add a correction. Check transitions, week locks and chronology at submission and approval. This covers a single interruption with an active session. Native recovery uses the device vault. Web recovery requires keeping the page open.
+- Extend English, Filipino and Spanish labels, simulated adapter and access tests, and the synthetic browser test. See [operations and rollback](architecture/manager-workspace.md). No dependency, provider, legal rate, bank, public payroll lock or posting change.
+
+**Verification** New tests initially failed on missing write and recovery methods and unscoped reads. Fixed Supabase query type inference by splitting conditional selections. The initial browser assertion checked a disabled clock action during loading. It now waits for actionability. The final local results follow.
+
+- `npm run verify` passed TypeScript, ESLint with zero warnings, 240 app tests and 161 core tests. `npm run test:coverage -w @nforce/core` passed with 99.45% line, 91.22% branch, 98.34% function and 98.50% statement coverage in core.
+- `npm run test:db` passed on a disposable local PostgreSQL cluster, including ordered migrations, permissions, idempotency, five P1.5 differential comparisons and concurrency checks. The local Auth shim and fake adapter do not replace hosted testing.
+- `npm run export:web -w @nforce/mobile -- --output-dir /workspace/scratch/redesign/next-dist` passed offline. The loopback export passed `node scripts/operations-browser-smoke.cjs` at 1440 and 390 px and `node scripts/workforce-browser-smoke.cjs` at 1440, 390 and 320 px with synthetic data. New screenshot evidence remains local in the scratch workspace. Automatic approval review declined publication of an unverified screenshot because it might include sensitive employee or organization information. No new images or secrets are included.
+- `git diff --cached --check` passed. Verify the published commit and CI status separately after push.
+
+**Deployment, rollback and approvals** Implemented on a candidate with local evidence. Apply the three additional ordered migrations only in an approved isolated project before using the new client. For rollback stop new writes, restore the previous client, revoke new RPC access and retain decisions, receipts, policy history and closed records for database-owner reconciliation. No hosted changes, real records, external messages, independent sign-off, PR, merge or production release. App and security owners must validate hosted authentication, PostgREST relationships, account switching, real device storage, interrupted sessions and large tenants. HR must review leave policies, future roster and retention work. Payroll, accounting, legal and operations owners still need to approve historical reconciliation, statutory evidence, controlled close, integrations, disaster recovery and release. No approved bank, ledger, filing or hosted test provider was supplied. The gap register distinguishes partial work and dependencies.
+
+**Files included**
+
+- `README.md`
+- `apps/mobile/src/app/(tabs)/clock/index.tsx`
+- `apps/mobile/src/app/(tabs)/more/admin.tsx`
+- `apps/mobile/src/app/(tabs)/more/crm.tsx`
+- `apps/mobile/src/components/OperationsPanel.tsx`
+- `apps/mobile/src/components/requestText.ts`
+- `apps/mobile/src/data/clockRecovery.ts`
+- `apps/mobile/src/data/liveApi.ts`
+- `apps/mobile/src/data/liveDataset.ts`
+- `apps/mobile/src/data/mockApi.ts`
+- `apps/mobile/src/data/queries.ts`
+- `apps/mobile/src/data/types.ts`
+- `apps/mobile/src/i18n/en.ts`
+- `apps/mobile/src/i18n/es.ts`
+- `apps/mobile/src/i18n/fil.ts`
+- `apps/mobile/test/live.test.ts`
+- `apps/mobile/test/operations.test.ts`
+- `docs/PROGRESS_LOG.md`
+- `docs/architecture/manager-workspace.md`
+- `docs/release/workspace-backlog.csv`
+- `packages/core/src/crm/pipeline.ts`
+- `scripts/operations-browser-smoke.cjs`
+- `supabase/migrations/20261228100000_operations.sql`
+- `supabase/migrations/20261228110000_clock_recovery.sql`
+- `supabase/migrations/20261228120000_leave_rules.sql`
+- `supabase/tests/live_app.test.sql`
+- `supabase/tests/workforce_access.test.sql`

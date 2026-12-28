@@ -46,6 +46,10 @@ export interface Person {
   readonly hue: number;
 }
 
+export type DealInput = Pick<Deal,'name'|'account'|'stage'|'amountMinor'|'closeDate'|'version'> & { id?: string; reason?: string };
+export type DealActivity = { at: string; stage: DealStage; action: 'deal_created'|'deal_updated'|'deal_moved' };
+export type Holiday = AdminOverview['holidays'][number];
+
 export interface SessionInfo {
   readonly user: Person;
   readonly organization: { readonly id: string; readonly name: string; readonly timeZone: string };
@@ -59,6 +63,8 @@ export interface SessionInfo {
   readonly reports: { readonly executive: boolean; readonly organization: boolean };
   /** Server-decided management capabilities. */
   readonly capabilities: {
+    readonly manageDeals: boolean;
+    readonly manageSettings: boolean;
     readonly managePeople: boolean;
     readonly offboard: boolean;
     readonly assignableRoles: readonly RoleTemplate[];
@@ -161,7 +167,7 @@ export type RequestPayload =
   | { readonly kind: 'day_off'; readonly start: DateKey; readonly end: DateKey; readonly days: number; readonly note?: string }
   | { readonly kind: 'overtime'; readonly date: DateKey; readonly minutes: number; readonly reason: string }
   | { readonly kind: 'timesheet'; readonly periodStart: DateKey; readonly minutes: number; readonly overtimeMinutes: number }
-  | { readonly kind: 'correction'; readonly date: DateKey; readonly requestedAt: string; readonly note: string };
+  | { readonly kind: 'correction'; readonly date: DateKey; readonly requestedAt?: string; readonly note: string };
 
 export interface ApprovalStepView {
   readonly level: ApproverLevel;
@@ -406,7 +412,15 @@ export interface AuditEntry {
   readonly detail: string;
 }
 
+export interface LeaveRules extends LeaveTypeInfo {
+  readonly annualDays: number;
+  readonly minNoticeDays: number;
+  readonly maxConsecutiveDays: number;
+  readonly version: number;
+}
+
 export interface AdminOverview {
+  readonly policies: readonly LeaveRules[];
   readonly members: readonly DirectoryEntry[];
   readonly audit: readonly AuditEntry[];
   readonly holidays: readonly { readonly date: DateKey; readonly kind: HolidayKind; readonly name: string }[];
@@ -424,9 +438,14 @@ export interface NotificationItem {
   readonly href?: string;
 }
 
+export type ClockReceipt = { type:AttendanceEventType; key:string; at:string };
+export type ClockResolution = 'recorded'|'pending'|'returned'|'cancelled'|'discarded';
+
 export interface NForceApi extends WorkforceApi, AuditWorkspace {
   session(): Promise<SessionInfo>;
   attendance(): Promise<AttendanceSnapshot>;
+  pendingClock(): Promise<ClockReceipt|null>;
+  resolveClock(key:string, mode:'send'|'discard'):Promise<ClockResolution>;
   clock(type: AttendanceEventType, idempotencyKey: string): Promise<AttendanceSnapshot>;
   shifts(from: DateKey, to: DateKey): Promise<Shift[]>;
   /** Schedules of everyone the viewer may see (themselves first), one cell per day. */
@@ -461,6 +480,10 @@ export interface NForceApi extends WorkforceApi, AuditWorkspace {
   payroll(periodStart?: DateKey): Promise<PayrollView>;
   lockPayroll(periodStart: DateKey): Promise<void>;
   admin(): Promise<AdminOverview>;
+  saveDeal(input: DealInput): Promise<string>;
+  dealActivity(id:string): Promise<DealActivity[]>;
+  saveLeavePolicy(input: LeaveRules):Promise<void>;
+  saveHoliday(input:Holiday, prior?: Holiday):Promise<void>;
   deals(): Promise<Deal[]>;
   moveDeal(id: string, stage: DealStage, reason?: string): Promise<Deal>;
   notifications(): Promise<NotificationItem[]>;

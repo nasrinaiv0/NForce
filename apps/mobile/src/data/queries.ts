@@ -128,6 +128,12 @@ export const useEmployeeUnits = (enabled: boolean) =>
   useQuery({ queryKey: [...keys.all, 'employee-units'], queryFn: () => api.employeeUnits(), enabled });
 export const usePayroll = (start?: DateKey) => useQuery({ queryKey: keys.payroll(start), queryFn: () => api.payroll(start) });
 export const useAdmin = () => useQuery({ queryKey: keys.admin(), queryFn: api.admin });
+export const useDealActivity = (id?: string) => useQuery({
+  queryKey: [...keys.deals(),id], queryFn: () => api.dealActivity(id ?? ''), enabled: !!id, staleTime: 0,
+});
+export const useSaveDeal = () => usePeopleMutation((input: Parameters<NForceApi['saveDeal']>[0]) => api.saveDeal(input));
+export const useSaveLeavePolicy = () => usePeopleMutation((input: Parameters<NForceApi['saveLeavePolicy']>[0]) => api.saveLeavePolicy(input));
+export const useSaveHoliday = () => usePeopleMutation((args: Parameters<NForceApi['saveHoliday']>) => api.saveHoliday(...args));
 export const useDeals = () => useQuery({ queryKey: keys.deals(), queryFn: api.deals });
 export const useNotifications = () => useQuery({ queryKey: keys.notifications(), queryFn: api.notifications, refetchInterval: 60_000 });
 
@@ -182,11 +188,32 @@ export const useTeamPulse = (enabled = true) =>
 
 // ------------------------------------------------------------------ mutations
 
+export const usePendingClock = (org?: string, user?: string) => useQuery({
+  queryKey: [...keys.all, 'pending-clock', org, user], queryFn: () => api.pendingClock(),
+  networkMode: 'always', staleTime: 0, gcTime: 0, enabled: !!org && !!user,
+});
+export function useResolveClock() {
+  const qc = useQueryClient();
+  return useMutation({
+    networkMode:'always', gcTime:0,
+    mutationFn: ({key,mode}:{key:string;mode:'send'|'discard'}) => api.resolveClock(key,mode),
+    onSettled: () => { void qc.invalidateQueries({queryKey:keys.all}); },
+  });
+}
 export function useClock() {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: ({ type, key }: { type: AttendanceEventType; key: string }) => api.clock(type, key),
-    onSuccess: (snapshot) => {
+    networkMode: 'always', gcTime: 0,
+    mutationFn: async ({ type, key }: { type: AttendanceEventType; key: string }) => {
+      const backend = currentApi();
+      return { backend, snapshot: await backend.clock(type, key) };
+    },
+    onSettled: () => {
+      void qc.invalidateQueries({ queryKey: [...keys.all, 'pending-clock'] });
+    },
+    onError: () => { void qc.invalidateQueries({ queryKey: keys.attendance() }); },
+    onSuccess: ({ backend, snapshot }) => {
+      if (backend !== currentApi()) return;
       qc.setQueryData<AttendanceSnapshot>(keys.attendance(), snapshot);
       void qc.invalidateQueries({queryKey:[...keys.all,"weekly-time"]});
       void qc.invalidateQueries({ queryKey: keys.timesheets() });

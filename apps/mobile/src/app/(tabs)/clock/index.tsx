@@ -1,5 +1,5 @@
 import { allowedActions, formatClock, formatDuration, sessionTotals, type AttendanceEventType } from '@nforce/core';
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useState } from 'react';
 import { AccessibilityInfo, Alert, Platform, StyleSheet, View } from 'react-native';
 
 import { Button } from '@/components/Button';
@@ -8,7 +8,7 @@ import { Icon, type IconName } from '@/components/Icon';
 import { ErrorState, Screen } from '@/components/Screen';
 import { Card, ListSection, SectionHeader } from '@/components/Surface';
 import { Text } from '@/components/Text';
-import { errorMessage, newIdempotencyKey, useAttendance, useClock, useSession } from '@/data/queries';
+import { errorMessage, newIdempotencyKey, useAttendance, useClock, usePendingClock, useResolveClock, useSession } from '@/data/queries';
 import { haptics } from '@/design/haptics';
 import { useTheme } from '@/design/theme';
 import { useNow } from '@/hooks/useNow';
@@ -34,19 +34,22 @@ export default function ClockScreen() {
   const now = useNow(1000, live);
   const [error, setError] = useState<string | null>(null);
 
-  // One idempotency key per user intent: retrying the same action after a
-  // network failure reuses the key, so the server records it exactly once.
-  const intent = useRef<{ type: AttendanceEventType; key: string } | null>(null);
-  useEffect(() => {
-    intent.current = null;
-  }, [data?.status]);
+  const pending = usePendingClock(session.data?.organization.id, session.data?.user.id);
+  const resolve = useResolveClock();
+  const [confirmDiscard, setConfirmDiscard] = useState(false);
+  const retry = (mode: 'send' | 'discard') => {
+    if (!pending.data) return;
+    setError(null);
+    setConfirmDiscard(false);
+    resolve.mutate({ key: pending.data.key, mode });
+  };
 
   const perform = useCallback(
     (type: AttendanceEventType) => {
-      if (intent.current?.type !== type) intent.current = { type, key: newIdempotencyKey() };
+      resolve.reset();
       setError(null);
       clock.mutate(
-        { type, key: intent.current.key },
+        { type, key: newIdempotencyKey() },
         {
           onSuccess: () => {
             haptics.success();
@@ -59,7 +62,7 @@ export default function ClockScreen() {
         },
       );
     },
-    [clock, tr],
+    [clock, resolve, tr],
   );
 
   const totals = data?.today !== undefined ? sessionTotals(data.today, now) : { workedMs: 0, breakMs: 0, elapsedMs: 0 };
@@ -75,7 +78,7 @@ export default function ClockScreen() {
     ]);
   };
 
-  if (attendance.isError && data === undefined) {
+  if (attendance.isError && data === undefined && !pending.data) {
     return (
       <Screen>
         <ErrorState onRetry={() => void attendance.refetch()} message={errorMessage(attendance.error, tr('common.errorBody'))} />
@@ -93,6 +96,20 @@ export default function ClockScreen() {
 
   return (
     <Screen onRefresh={() => attendance.refetch()}>
+      {pending.isError && <ErrorState onRetry={() => void pending.refetch()} message={tr('clock.storageError')} />}
+      {pending.data && !clock.isPending && (
+        <Card style={{ gap: t.space.sm }}>
+          <Text variant="headline">{tr(`clock.${pending.data.type}`)} · {new Date(pending.data.at).toLocaleString(i18n.tag, { timeZone: tz })} ({tz})</Text>
+          <Text>{tr('clock.interrupted')}</Text>
+          {Platform.OS === 'web' && <Text variant="footnote">{tr('clock.keepOpen')}</Text>}
+          {resolve.isError && <Text color="danger">{errorMessage(resolve.error, tr('common.errorBody'))}</Text>}
+          <Button title={tr(confirmDiscard ? 'common.cancel' : 'clock.recover')} loading={resolve.isPending}
+            onPress={() => confirmDiscard ? setConfirmDiscard(false) : retry('send')} />
+          <Button title={tr(confirmDiscard ? 'clock.confirmDiscard' : 'clock.discard')} variant={confirmDiscard ? 'destructive' : 'plain'}
+            disabled={resolve.isPending} onPress={() => confirmDiscard ? retry('discard') : setConfirmDiscard(true)} />
+        </Card>
+      )}
+      {resolve.data && !pending.data && <Text accessibilityRole="alert">{tr(`clock.result.${resolve.data}`)}</Text>}
       <View style={[styles.hero, { gap: t.space.xl }]}>
         {data === undefined ? (
           <Skeleton height={28} width={120} radius={14} />
@@ -124,7 +141,7 @@ export default function ClockScreen() {
                 variant={type === 'clock_out' ? 'destructive' : primary ? 'filled' : 'tonal'}
                 size="large"
                 loading={clock.isPending && clock.variables?.type === type}
-                disabled={data === undefined || (clock.isPending && clock.variables?.type !== type)}
+                disabled={data === undefined || clock.isPending || pending.data !== null || pending.isError || resolve.isPending}
                 onPress={() => onAction(type)}
                 style={styles.actionButton}
                 testID={`clock-${type}`}
@@ -132,7 +149,7 @@ export default function ClockScreen() {
             );
           })}
         </View>
-        {error !== null && (
+        {error !== null && !pending.data && (
           <Text variant="footnote" color="danger" align="center" accessibilityRole="alert">
             {error}
           </Text>

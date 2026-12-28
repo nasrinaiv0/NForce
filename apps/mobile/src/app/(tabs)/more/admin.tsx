@@ -1,7 +1,9 @@
-import { PERMISSIONS, ROLE_GRANTS, ROLE_TEMPLATES, mergeGrants, type Scope } from '@nforce/core';
+import { localDateKey, PERMISSIONS, ROLE_GRANTS, ROLE_TEMPLATES, mergeGrants, type Scope } from '@nforce/core';
 import { useMemo, useState } from 'react';
 import { ScrollView, StyleSheet, View } from 'react-native';
 
+import { Button } from '@/components/Button';
+import { HolidayPanel, LeaveRulesPanel } from '@/components/OperationsPanel';
 import { SegmentedControl } from '@/components/Controls';
 import { Avatar, Pill, type Tone } from '@/components/Display';
 import { ListControls, useListView } from '@/components/ListView';
@@ -26,6 +28,10 @@ export default function AdminScreen() {
   const session = useSession();
   const [tab, setTab] = useState<Tab>('roles');
   const tz = session.data?.organization.timeZone ?? 'UTC';
+  const manageCalendar = session.data?.capabilities.manageSettings === true;
+  const [editing, setEditing] = useState<AdminOverview['holidays'][number] | null>();
+  const [policy, setPolicy] = useState<AdminOverview['policies'][number]>();
+  const today = localDateKey(new Date(), tz);
   const matrix = useMemo(() => ROLE_TEMPLATES.map((r) => ({ role: r, grants: mergeGrants(ROLE_GRANTS[r]) })), []);
   const memberList = useListView({
     id: 'admin-members',
@@ -185,11 +191,19 @@ export default function AdminScreen() {
       )}
       {tab === 'calendar' && (
         <>
+          {manageCalendar && <ListSection title={i18n.t('admin.leaveRules')}>
+            {a.policies.map((p,index) => <ListRow key={p.id} title={p.name} last={index===a.policies.length-1}
+              subtitle={i18n.t('admin.starting')+' · '+p.annualDays} onPress={() => setPolicy(p)} />)}
+          </ListSection>}
+          {manageCalendar && policy && <LeaveRulesPanel policy={policy} close={() => setPolicy(undefined)} />}
           <ListControls state={holidayList} resultCount={holidays.length} />
+          {manageCalendar && <Button title={i18n.t('admin.newHoliday')} size="small" style={{ alignSelf: 'flex-start' }} onPress={() => setEditing(null)} />}
+          {manageCalendar && editing !== undefined && <HolidayPanel holiday={editing} close={() => setEditing(undefined)} />}
           <ListSection title={i18n.t('admin.holidays')} footer={i18n.t('admin.holidaysFooter')}>
             {holidays.map((h, i) => (
               <ListRow
                 key={h.date}
+                {...(manageCalendar && h.date > today ? { onPress: () => setEditing(h) } : {})}
                 title={h.name}
                 subtitle={i18n.date(h.date, { weekday: 'long', year: 'numeric', month: 'long', day: 'numeric' })}
                 trailing={<Pill label={i18n.t(h.kind === 'regular' ? 'pay.day.regular_holiday' : 'pay.day.special')} tone={h.kind === 'regular' ? 'danger' : 'warning'} />}
