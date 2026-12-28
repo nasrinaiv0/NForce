@@ -146,28 +146,57 @@ do $$ begin
 end $$;
 reset role;
 
--- Delayed punches cannot be backdated directly into attendance.
+-- New offline punches use the server instant. Already accepted punches and
+-- pre-upgrade corrections keep their original outcome.
 select pg_temp.act_as(pg_temp.u(4));
-select pg_temp.raises($$ select public.recover_clock_event(pg_temp.c('org'),pg_temp.u(2),'clock_in','recovery-001',now()-interval '1 hour') $$,
+select pg_temp.raises($$ select public.sync_clock_event(pg_temp.c('org'),pg_temp.u(2),'clock_in','recovery-001','web') $$,
   '42501','cannot send an interrupted action for another actor');
-select pg_temp.raises($$ select public.recover_clock_event(pg_temp.c('org'),pg_temp.u(4),'clock_in','recovery-001',now()+interval '1 hour') $$,
-  '22023','cannot send a future punch');
-select pg_temp.expect(public.recover_clock_event(pg_temp.c('org'),pg_temp.u(4),'clock_in','recovery-001',now()-interval '1 hour')='pending','delayed punch submitted');
-select pg_temp.expect(public.recover_clock_event(pg_temp.c('org'),pg_temp.u(4),'clock_in','recovery-001',now()-interval '1 hour')='pending','retry returns original');
-select pg_temp.raises($$ select public.record_attendance_event(pg_temp.c('org'),'clock_in','recovery-001') $$,
-  '23505','original delayed RPC cannot bypass pending review');
-insert into ctx select 'offline',id from public.approval_requests where requester_id=pg_temp.u(4) and status='pending' and kind='correction';
-select pg_temp.expect(not exists(select from public.attendance_events where idempotency_key='recovery-001'),'no event before approval');
+select pg_temp.raises($$ select public.sync_clock_event(pg_temp.c('org'),pg_temp.u(4),'clock_in','recovery-001','correction') $$,
+  '22023','reconnect cannot impersonate a correction');
+select pg_temp.expect(public.sync_clock_event(pg_temp.c('org'),pg_temp.u(4),'clock_in','overnight-start','mobile')='recorded',
+  'original punch committed before network loss');
+select pg_temp.expect((select count(*)=1 from public.attendance_events where idempotency_key='overnight-start'
+  and occurred_at='2026-11-20T22:00:00+08:00'),'recovery preserves the existing server timestamp');
+do $$
+declare
+  before_sync timestamptz:=clock_timestamp();
+  original timestamptz;
+begin
+  perform pg_temp.expect(public.sync_clock_event(pg_temp.c('org'),pg_temp.u(4),'clock_in','recovery-001','web')='recorded',
+    'offline action synced without approval');
+  select occurred_at into strict original from public.attendance_events where idempotency_key='recovery-001' and source='web';
+  perform pg_temp.expect(original between before_sync and clock_timestamp(),'server records its own reconnect time');
+  perform pg_temp.expect(public.sync_clock_event(pg_temp.c('org'),pg_temp.u(4),'clock_in','recovery-001','web')='recorded','retry acknowledged');
+  perform pg_temp.expect((select count(*)=1 and min(occurred_at)=original from public.attendance_events where idempotency_key='recovery-001'),
+    'retry cannot change the timestamp or double punch');
+end $$;
+select pg_temp.raises($$ select public.sync_clock_event(pg_temp.c('org'),pg_temp.u(4),'clock_out','recovery-001','web') $$,
+  '23505','receipt cannot be reused for another action');
+select pg_temp.raises($$ select public.sync_clock_event(pg_temp.c('org'),pg_temp.u(4),'clock_in','recovery-002','mobile') $$,
+  '22023','reconnect must follow attendance transitions');
+select pg_temp.expect(public.sync_clock_event(pg_temp.c('org'),pg_temp.u(4),'break_start','recovery-002','mobile')='recorded','start break');
+select pg_temp.expect(public.sync_clock_event(pg_temp.c('org'),pg_temp.u(4),'break_end','recovery-003','mobile')='recorded','end break');
+select pg_temp.expect(public.recover_clock_event(pg_temp.c('org'),pg_temp.u(4),'clock_out','recovery-004',now()-interval '1 hour')='recorded',
+  'old clients cannot backdate punches');
+select pg_temp.expect((select occurred_at between now() and clock_timestamp() from public.attendance_events where idempotency_key='recovery-004'),
+  'legacy device time ignored');
+select pg_temp.expect(not exists(select from public.approval_requests where requester_id=pg_temp.u(4) and status='pending' and kind='correction'),
+  'no new review required');
+insert into ctx select 'legacy',(public.submit_request(pg_temp.c('org'),'correction',
+  jsonb_build_object('kind','correction','date',current_date,'note','Prior offline action'))).id;
+reset role;
+insert into app.clock_recovery values(pg_temp.c('org'),pg_temp.u(4),'prior-receipt','clock_in',clock_timestamp(),pg_temp.c('legacy'));
+select pg_temp.act_as(pg_temp.u(4));
+select pg_temp.expect(public.sync_clock_event(pg_temp.c('org'),pg_temp.u(4),'clock_in','prior-receipt','mobile')='pending',
+  'a pre-upgrade review is never bypassed');
+select pg_temp.expect(not exists(select from public.attendance_events where idempotency_key='prior-receipt'),'no new punch for old pending review');
 reset role;
 select pg_temp.act_as(pg_temp.u(2));
-select public.decide_request(pg_temp.c('offline'),'approve') is not null;
+select public.decide_request(pg_temp.c('legacy'),'approve') is not null;
 reset role;
 select pg_temp.act_as(pg_temp.u(4));
-select pg_temp.expect((select count(*)=1 from public.attendance_events where idempotency_key='recovery-001' and source='correction'
-  and occurred_at=now()-interval '1 hour' and type='clock_in'),'approved event retains its timestamp exactly once');
-select pg_temp.expect(public.recover_clock_event(pg_temp.c('org'),pg_temp.u(4),'clock_in','recovery-001',now()-interval '1 hour')='recorded','lost acknowledgement recovers');
-select public.clock_for_actor(pg_temp.c('org'),pg_temp.u(4),'clock_out','recovery-002','web');
-select pg_temp.expect(public.recover_clock_event(pg_temp.c('org'),pg_temp.u(4),'clock_out','recovery-002',now())='recorded','normal punch committed before network loss');
+select pg_temp.expect((select count(*)=1 from public.attendance_events where idempotency_key='prior-receipt' and source='correction'),
+  'prior approved review still applies exactly once');
 reset role;
 select pg_temp.act_as(pg_temp.u(4));
 select pg_temp.raises($$ select public.save_leave_policy(pg_temp.c('org'),'vacation',1,18,4,12,true) $$,

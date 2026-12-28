@@ -1,0 +1,126 @@
+// Run against a synthetic web export. No requests leave the loopback test.
+const { chromium } = require('playwright');
+const assert = require('node:assert/strict');
+const origin = 'http://127.0.0.1:8767';
+const stub = 'https://nforce-synthetic.supabase.co';
+const user = '00000000-0000-4000-8000-000000000001';
+const org = '00000000-0000-4000-8000-000000000002';
+const member = '00000000-0000-4000-8000-000000000003';
+const email = 'staff@example.invalid';
+
+(async () => {
+  const browser = await chromium.launch({ headless: true, executablePath: process.env.CHROMIUM_PATH || undefined });
+  const page = await browser.newPage({ viewport: { width: 1440, height: 940 }, locale: 'en-US', serviceWorkers: 'block' });
+  const errors = [],
+    events = [],
+    sync = [];
+  let punch;
+  page.setDefaultTimeout(10000);
+  page.on('pageerror', (e) => errors.push(e.message));
+  page.on('console', (msg) => {
+    if (msg.type() === 'error' && !msg.text().includes('ERR_INTERNET_DISCONNECTED')) errors.push(msg.text().slice(0, 300));
+  });
+  try {
+    await page.addInitScript(() =>
+      localStorage.setItem('nforce.preferences.v2', JSON.stringify({ backend: 'live', locale: 'en', reduceMotion: true })),
+    );
+    await page.route('**/*', async (route) => {
+      const request = route.request();
+      const url = new URL(request.url());
+      if (url.origin === origin) {
+        if (request.isNavigationRequest()) return route.fulfill({ response: await route.fetch({ url: origin + '/' }) });
+        return route.continue();
+      }
+      if (url.origin !== stub) return route.abort();
+      const reply = (json) => route.fulfill({ status: 200, json, headers: { 'access-control-allow-origin': origin } });
+      if (request.method() === 'OPTIONS') return reply({});
+      switch (url.pathname.split('/').at(-1)) {
+        case 'token':
+          return reply({
+            token_type: 'bearer',
+            access_token: 'synthetic-access',
+            refresh_token: 'synthetic-refresh',
+            expires_in: 3600,
+            user: { id: user, email, role: 'authenticated', user_metadata: {}, app_metadata: {} },
+          });
+        case 'my_workspaces':
+          return reply([{ organization_id: org, name: 'Synthetic', time_zone: 'UTC', membership_id: member, role_key: 'staff' }]);
+        case 'org_directory':
+          return reply([
+            {
+              user_id: user,
+              membership_id: member,
+              display_name: 'Test Employee',
+              job_title: 'Staff',
+              location: '',
+              status: 'active',
+              department_id: null,
+              department_name: null,
+              team_id: null,
+              team_name: null,
+              reports_to_user: null,
+              role_key: 'staff',
+              shift_start: '09:00:00',
+              shift_end: '18:00:00',
+              rest_days: [6, 7],
+            },
+          ]);
+        case 'attendance_events':
+          return reply(events);
+        case 'clock_for_actor':
+          punch = request.postDataJSON();
+          return route.abort('internetdisconnected');
+        case 'sync_clock_event': {
+          const payload = request.postDataJSON();
+          sync.push(payload);
+          events.push({
+            id: 'clock-id',
+            user_id: user,
+            type: payload.p_type,
+            occurred_at: new Date().toISOString(),
+            source: 'web',
+            idempotency_key: payload.p_key,
+            note: null,
+          });
+          return reply('recorded');
+        }
+        default:
+          return reply([]);
+      }
+    });
+    const link = (name) => page.getByRole('link', { name, exact: true }).first();
+    await page.goto(origin, { waitUntil: 'domcontentloaded' });
+    await page.getByPlaceholder('you@company.com').fill(email);
+    await page.getByPlaceholder('At least 8 characters').fill('synthetic-input');
+    await page.getByRole('button', { name: 'Sign in', exact: true }).last().click();
+    await link('Clock').click();
+    const action = page.getByTestId('clock-clock_in');
+    await action.click({ trial: true });
+    await page.context().setOffline(true);
+    await action.click();
+    await page.getByText(/Waiting to reconnect/).waitFor();
+    assert.equal(sync.length, 0);
+    await link('Home').click();
+    await page.waitForURL('**/home');
+    const response = page.waitForResponse((r) => r.url().endsWith('/rpc/sync_clock_event'));
+    await page.context().setOffline(false);
+    await response;
+    await link('Clock').click();
+    await page.getByTestId('clock-clock_out').click({ trial: true });
+    await page.getByText(/Punch confirmed/).waitFor();
+    assert.deepEqual(sync, [
+      { p_organization_id: org, p_actor: user, p_type: 'clock_in', p_source: 'web', p_key: punch.p_idempotency_key },
+    ]);
+    assert.equal(events.length, 1);
+    assert.deepEqual(errors, []);
+    console.log('Passed offline clock-in, automatic reconnect from Home and exactly one timestamp-free sync request.');
+  } catch (e) {
+    console.error((await page.locator('body').innerText()).slice(-600), errors);
+    throw e;
+  } finally {
+    await browser.close();
+  }
+})().catch((e) => {
+  console.error(e);
+  process.exitCode = 1;
+});

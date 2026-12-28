@@ -342,15 +342,27 @@ describe('live backend', () => {
   it('preserves one interrupted intent across reloads, scoped by user and organization', async () => {
     const first = make(U(3), {clock_for_actor: () => {throw new TypeError('Network unavailable');}});
     await expect(first.api.clock('clock_in','offline-001')).rejects.toThrow();
-    const {api,calls} = make(U(3),{recover_clock_event:()=>({data:'pending'})});
-    expect(await api.pendingClock()).toEqual({type:'clock_in',key:'offline-001',at:NOW.toISOString()});
+    const {api,calls} = make(U(3),{sync_clock_event:()=>({data:'recorded'})});
+    expect(await api.pendingClock()).toEqual({type:'clock_in',key:'offline-001'});
     expect(await make(U(4)).api.pendingClock()).toBeNull();
     expect(await createLiveApi({client:fakeClient(rows()).client,workspace:{...workspace,organizationId:'different'},userId:U(3)}).pendingClock()).toBeNull();
     await expect(api.clock('clock_in','offline-002')).rejects.toThrow();
     await expect(api.resolveClock('offline-002','send')).rejects.toThrow();
-    expect(await api.resolveClock('offline-001','send')).toBe('pending');
-    expect(calls).toEqual([{fn:'recover_clock_event',args:{p_organization_id:ORG,p_actor:U(3),p_key:'offline-001',p_type:'clock_in',p_device_time:NOW.toISOString()}}]);
+    expect(await api.resolveClock('offline-001','send')).toBe('recorded');
+    expect(calls).toEqual([{fn:'sync_clock_event',args:{p_organization_id:ORG,p_actor:U(3),p_key:'offline-001',p_type:'clock_in',p_source:'web'}}]);
     expect(await api.pendingClock()).toBeNull();
+  });
+
+  it('stops automatic replay after a refusal, including across restarts',async()=>{
+    const {api}=make(U(3),{
+      clock_for_actor:()=>{throw new TypeError('Offline');},
+      sync_clock_event:()=>({error:{code:'42501',message:'Week is locked'}}),
+    });
+    await expect(api.clock('clock_in','locked-001')).rejects.toThrow();
+    await expect(api.resolveClock('locked-001','send')).rejects.toThrow();
+    const restored=make(U(3)).api;
+    expect(await restored.pendingClock()).toEqual({type:'clock_in',key:'locked-001',manual:true});
+    await restored.resolveClock('locked-001','discard');
   });
 
   it('keeps the receipt if the post-write refresh fails', async () => {
@@ -359,7 +371,7 @@ describe('live backend', () => {
     const api=createLiveApi({client,workspace,userId:U(3),now:()=>NOW});
     await expect(api.clock('clock_in','clock-readback')).rejects.toThrow();
     expect(await api.pendingClock()).toMatchObject({key:'clock-readback'});
-    expect(await make(U(3),{recover_clock_event:()=>({data:'recorded'})}).api.resolveClock('clock-readback','send')).toBe('recorded');
+    expect(await make(U(3),{sync_clock_event:()=>({data:'recorded'})}).api.resolveClock('clock-readback','send')).toBe('recorded');
   });
 
   it('clears definitive refusals but preserves uncertain responses until confirmed or discarded', async () => {

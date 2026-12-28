@@ -197,7 +197,8 @@ export function useResolveClock() {
   return useMutation({
     networkMode:'always', gcTime:0,
     mutationFn: ({key,mode}:{key:string;mode:'send'|'discard'}) => api.resolveClock(key,mode),
-    onSettled: () => { void qc.invalidateQueries({queryKey:keys.all}); },
+    onSuccess: () => { void qc.invalidateQueries({queryKey:keys.all}); },
+    onError: () => { void qc.invalidateQueries({queryKey:[...keys.all, 'pending-clock']}); },
   });
 }
 export function useClock() {

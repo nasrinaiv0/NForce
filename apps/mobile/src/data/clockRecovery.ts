@@ -30,15 +30,10 @@ export function clockRecovery(org: string, user: string) {
     const raw = await storage.getItem(id);
     if (raw === null) return null;
     const r: ClockReceipt = JSON.parse(raw);
-    if (
-      !r ||
-      typeof r.key !== 'string' ||
-      !['clock_in', 'clock_out', 'break_start', 'break_end'].includes(r.type) ||
-      typeof r.at !== 'string' ||
-      !Number.isFinite(Date.parse(r.at))
-    )
+    if (!r || typeof r.key !== 'string' || !['clock_in', 'clock_out', 'break_start', 'break_end'].includes(r.type))
       throw new ApiError('invalid', 'Cannot read the interrupted clock action.');
-    return r;
+    // Drop any device timestamp stored by a previous version.
+    return { type: r.type, key: r.key, ...(r.manual ? { manual: true } : {}) };
   };
   return {
     pending,
@@ -62,7 +57,16 @@ export function clockRecovery(org: string, user: string) {
       exclusive(async () => {
         const receipt = await pending();
         if (!receipt || receipt.key !== key) throw new ApiError('conflict', 'Clock action changed. Refresh before retrying.');
-        const result = mode === 'discard' ? 'discarded' : await recover(receipt);
+        let result: ClockResolution;
+        try {
+          result = mode === 'discard' ? 'discarded' : await recover(receipt);
+        } catch (error) {
+          // A refused action must not silently succeed on a later shift.
+          if (error instanceof ApiError && error.code !== 'server_error' && error.code !== 'busy') {
+            await storage.setItem(id, JSON.stringify({ ...receipt, manual: true }));
+          }
+          throw error;
+        }
         if (!['pending', 'recorded', 'returned', 'cancelled', 'discarded'].includes(result))
           throw new ApiError('server_error', 'Could not confirm clock status.');
         await storage.removeItem(id);

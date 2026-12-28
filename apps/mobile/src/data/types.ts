@@ -438,7 +438,7 @@ export interface NotificationItem {
   readonly href?: string;
 }
 
-export type ClockReceipt = { type:AttendanceEventType; key:string; at:string };
+export type ClockReceipt = { type:AttendanceEventType; key:string; manual?:boolean };
 export type ClockResolution = 'recorded'|'pending'|'returned'|'cancelled'|'discarded';
 
 export interface NForceApi extends WorkforceApi, AuditWorkspace {

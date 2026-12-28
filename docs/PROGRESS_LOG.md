@@ -591,3 +591,45 @@ OpenAI Codex, redesign/manager-workspace, parent 62767d25322b55a8fc9c74e6b740686
 - `supabase/migrations/20261228120000_leave_rules.sql`
 - `supabase/tests/live_app.test.sql`
 - `supabase/tests/workforce_access.test.sql`
+
+## 2026-12-28 23:24 UTC — Server time on clock reconnect
+
+**Contributor and scope** OpenAI Codex on `redesign/manager-workspace`, parent `a26f7304f1c5c980a2c5c161e6f3bf393f940fb2`. No new PR. P0 attendance integrity on integrated P1.5, gap register items 18, 21 and 23. The owner chose server time when the employee reconnects. This supersedes the prior default for new interrupted actions. See the [updated acceptance and operations notes](architecture/manager-workspace.md).
+
+**Implementation and safeguards**
+
+- An interrupted punch now syncs from any tab. On a transient failure the running app listens for reconnection and retries after five seconds where network signals are unavailable. A server refusal stops automatic replay across restarts. Keep one receipt per organization and person. Strip old device timestamps when reading the receipt. Keep browser storage in memory and native storage in the device vault.
+- The new authenticated RPC validates the actor, source, permission, receipt, sequence and workweek. It serializes with attendance and payroll transactions, preserves the original event on retry and records a new event at the server instant. Legacy clients cannot backdate a punch. Previously submitted corrections remain subject to the original review. No effect on approved historical records, pay rates or live close controls.
+- The simulated web startup exposed a redirect loop when a signed-out user opened the home redirect. Protecting the index route with the same guard as the tabs resolved it. Updated Clock messages in all three languages, tests and usage guidance. No new packages.
+
+**Local verification**
+
+- Targeted tests first failed on the earlier receipt and RPC contract and the absent scheduler. `npm run verify` subsequently passed TypeScript, zero-warning lint, 244 app and 161 core tests. `npm run test:db` passed on disposable PostgreSQL with the local Auth shim, including transitions, replay, timestamp preservation, old review handling, five P1.5 differential cases and concurrency checks.
+- Offline Expo web exports passed for the default demo and a separate synthetic fixture. `node scripts/clock-reconnect-smoke.cjs` reproduced the startup failure before the guard fix. It then passed with intercepted local fixtures, including sign-in, offline clock-in, navigation to Home, automatic recovery and a single sync call without a device timestamp. No hosted accounts or external providers were used.
+- On the loopback demo, `node scripts/operations-browser-smoke.cjs` passed at 1440 and 390 px. `node scripts/workforce-browser-smoke.cjs` passed at 1440, 390 and 320 px. `git diff --cached --check` passed. Synthetic browser evidence remains local. No new screenshots or credentials are in this revision.
+
+**Release status and rollback** Tested candidate only. Apply migration 20261228130000 in an approved isolated environment before updating clients. App, security and database reviewers still need to test real devices, suspension, vault behavior and hosted authentication. Payroll owners must validate handling of missed shifts before release. A suspended client may sync on resume, and multiple offline events in one shift remain unsupported. The owner has no approved test providers yet. No deployment, merge, external financial actions or independent approval. To roll back, pause clock sync and revoke the new entry points under database-owner control. Preserve immutable attendance, existing review links and payroll locks. Restore a compatible client after reconciliation.
+
+**Files included**
+
+- `README.md`
+- `apps/mobile/src/app/(tabs)/_layout.tsx`
+- `apps/mobile/src/app/(tabs)/clock/index.tsx`
+- `apps/mobile/src/app/_layout.tsx`
+- `apps/mobile/src/components/ClockSync.tsx`
+- `apps/mobile/src/data/clockRecovery.ts`
+- `apps/mobile/src/data/clockSync.ts`
+- `apps/mobile/src/data/liveApi.ts`
+- `apps/mobile/src/data/queries.ts`
+- `apps/mobile/src/data/types.ts`
+- `apps/mobile/src/i18n/en.ts`
+- `apps/mobile/src/i18n/es.ts`
+- `apps/mobile/src/i18n/fil.ts`
+- `apps/mobile/test/clockSync.test.ts`
+- `apps/mobile/test/live.test.ts`
+- `docs/PROGRESS_LOG.md`
+- `docs/architecture/manager-workspace.md`
+- `docs/release/workspace-backlog.csv`
+- `scripts/clock-reconnect-smoke.cjs`
+- `supabase/migrations/20261228130000_clock_reconnect.sql`
+- `supabase/tests/live_app.test.sql`

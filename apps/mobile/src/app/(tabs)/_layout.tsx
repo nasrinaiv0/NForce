@@ -5,6 +5,7 @@ import { Tabs } from 'expo-router/tabs';
 import { Platform, View } from 'react-native';
 import type { SFSymbol } from 'sf-symbols-typescript';
 
+import { ClockSync } from '@/components/ClockSync';
 import { Icon, type IconName } from '@/components/Icon';
 import { Sidebar } from '@/components/Sidebar';
 import { usePendingCount } from '@/data/workforceQueries';
@@ -44,8 +45,7 @@ function usePendingApprovals(): number {
  */
 export default function TabsLayout() {
   const { sidebar } = useResponsive();
-  if (sidebar) return <SidebarTabs />;
-  return Platform.OS === 'web' ? <WebTabs /> : <DeviceTabs />;
+  return <ClockSync>{sidebar ? <SidebarTabs /> : Platform.OS === 'web' ? <WebTabs /> : <DeviceTabs />}</ClockSync>;
 }
 
 /** Desktop / large screens: the same routes, navigated from a sidebar. */

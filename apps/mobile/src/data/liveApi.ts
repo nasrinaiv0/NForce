@@ -209,15 +209,15 @@ export function createLiveApi(options: LiveApiOptions): NForceApi {
     // ------------------------------------------------------------ writes
     pendingClock: interrupted.pending,
     resolveClock: (key, mode) => interrupted.resolve(key, mode, async (r) => {
-      const result = await rpc<import('./types').ClockResolution>('recover_clock_event', {
-        p_organization_id: org, p_actor: options.userId, p_type: r.type, p_key: r.key, p_device_time: r.at,
+      const result = await rpc<import('./types').ClockResolution>('sync_clock_event', {
+        p_organization_id: org, p_actor: options.userId, p_type: r.type, p_key: r.key, p_source: source,
       });
       refresh();
       return result;
     }),
     clock: async (type, key) => {
       // Avoid a full organization read before a time-sensitive server stamp.
-      return interrupted.send({ type, key, at: now().toISOString() }, async () => {
+      return interrupted.send({ type, key }, async () => {
         await rpc('clock_for_actor', { p_organization_id: org, p_actor: options.userId, p_type: type,
           p_idempotency_key: key, p_source: source });
       }, async () => {

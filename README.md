@@ -42,7 +42,7 @@ Both settings are public by design. Never put a service-role or secret key in th
 
 Use **My team** to open a report's schedule, time, audit findings and assigned work according to your permissions. Select a row in **Approvals** to review it. Use **Filters** to narrow results by employee, manager, period, team or status.
 
-After a connection failure, keep the browser page open and use **Clock → Check and send for review**. A missing punch requires approval. **Administration → Calendar & pay rules** has future holidays and leave settings. Owners can select a CRM deal to edit it and review activity.
+After a connection failure, keep the browser page open. Clock syncs automatically on reconnect. New punches use server time at sync. A punch already received keeps its original timestamp. **Administration → Calendar & pay rules** has future holidays and leave settings. Owners can select a CRM deal to edit it and review activity.
 
 [Review all 23 scan findings](docs/release/workspace-backlog.csv).
 

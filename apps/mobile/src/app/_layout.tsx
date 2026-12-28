@@ -114,6 +114,7 @@ function AppShell() {
           <Stack.Screen name="create-workspace" />
         </Stack.Protected>
         <Stack.Protected guard={inApp}>
+          <Stack.Screen name="index" />
           <Stack.Screen name="(tabs)" />
           <Stack.Screen
             name="new-task"

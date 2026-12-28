@@ -2,13 +2,15 @@ import { allowedActions, formatClock, formatDuration, sessionTotals, type Attend
 import { useCallback, useState } from 'react';
 import { AccessibilityInfo, Alert, Platform, StyleSheet, View } from 'react-native';
 
+import { useClockSync } from '@/components/ClockSync';
 import { Button } from '@/components/Button';
 import { Pill, ProgressRing, Skeleton, type Tone } from '@/components/Display';
 import { Icon, type IconName } from '@/components/Icon';
 import { ErrorState, Screen } from '@/components/Screen';
 import { Card, ListSection, SectionHeader } from '@/components/Surface';
 import { Text } from '@/components/Text';
-import { errorMessage, newIdempotencyKey, useAttendance, useClock, usePendingClock, useResolveClock, useSession } from '@/data/queries';
+import { errorMessage, newIdempotencyKey, useAttendance, useClock, useSession } from '@/data/queries';
+import { ApiError } from '@/data/types';
 import { haptics } from '@/design/haptics';
 import { useTheme } from '@/design/theme';
 import { useNow } from '@/hooks/useNow';
@@ -34,8 +36,7 @@ export default function ClockScreen() {
   const now = useNow(1000, live);
   const [error, setError] = useState<string | null>(null);
 
-  const pending = usePendingClock(session.data?.organization.id, session.data?.user.id);
-  const resolve = useResolveClock();
+  const { pending, resolve } = useClockSync();
   const [confirmDiscard, setConfirmDiscard] = useState(false);
   const retry = (mode: 'send' | 'discard') => {
     if (!pending.data) return;
@@ -99,10 +100,10 @@ export default function ClockScreen() {
       {pending.isError && <ErrorState onRetry={() => void pending.refetch()} message={tr('clock.storageError')} />}
       {pending.data && !clock.isPending && (
         <Card style={{ gap: t.space.sm }}>
-          <Text variant="headline">{tr(`clock.${pending.data.type}`)} · {new Date(pending.data.at).toLocaleString(i18n.tag, { timeZone: tz })} ({tz})</Text>
-          <Text>{tr('clock.interrupted')}</Text>
+          <Text variant="headline">{tr(`clock.${pending.data.type}`)}</Text>
+          <Text>{tr(pending.data.manual ? 'clock.checkAction' : 'clock.interrupted')}</Text>
           {Platform.OS === 'web' && <Text variant="footnote">{tr('clock.keepOpen')}</Text>}
-          {resolve.isError && <Text color="danger">{errorMessage(resolve.error, tr('common.errorBody'))}</Text>}
+          {resolve.isError && resolve.error instanceof ApiError && resolve.error.code !== 'server_error' && <Text color="danger">{errorMessage(resolve.error, tr('common.errorBody'))}</Text>}
           <Button title={tr(confirmDiscard ? 'common.cancel' : 'clock.recover')} loading={resolve.isPending}
             onPress={() => confirmDiscard ? setConfirmDiscard(false) : retry('send')} />
           <Button title={tr(confirmDiscard ? 'clock.confirmDiscard' : 'clock.discard')} variant={confirmDiscard ? 'destructive' : 'plain'}
@@ -149,7 +150,7 @@ export default function ClockScreen() {
             );
           })}
         </View>
-        {error !== null && !pending.data && (
+        {error !== null && !pending.data && !resolve.data && (
           <Text variant="footnote" color="danger" align="center" accessibilityRole="alert">
             {error}
           </Text>
