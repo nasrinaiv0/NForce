@@ -7,6 +7,7 @@ import type { SFSymbol } from 'sf-symbols-typescript';
 
 import { ClockSync } from '@/components/ClockSync';
 import { Icon, type IconName } from '@/components/Icon';
+import { ErrorState, LoadingBlock, Screen } from '@/components/Screen';
 import { Sidebar } from '@/components/Sidebar';
 import { usePendingCount } from '@/data/workforceQueries';
 import { useSession } from '@/data/queries';
@@ -45,7 +46,22 @@ function usePendingApprovals(): number {
  */
 export default function TabsLayout() {
   const { sidebar } = useResponsive();
-  return <ClockSync>{sidebar ? <SidebarTabs /> : Platform.OS === 'web' ? <WebTabs /> : <DeviceTabs />}</ClockSync>;
+  const session = useSession();
+  // A hidden tab loses its initial deep link. Resolve the role before mounting
+  // either five-tab navigator so a manager does not first get the staff tabs.
+  if (!sidebar && !session.data) {
+    return (
+      <Screen>
+        {session.isError ? <ErrorState onRetry={() => void session.refetch()} /> : <LoadingBlock />}
+      </Screen>
+    );
+  }
+  const team = hasTeamTab(session.data?.role);
+  return (
+    <ClockSync>
+      {sidebar ? <SidebarTabs /> : Platform.OS === 'web' ? <WebTabs team={team} /> : <DeviceTabs team={team} />}
+    </ClockSync>
+  );
 }
 
 /** Desktop / large screens: the same routes, navigated from a sidebar. */
@@ -59,12 +75,11 @@ function SidebarTabs() {
   );
 }
 
-function DeviceTabs() {
+function DeviceTabs({ team }: { team: boolean }) {
   const t = useTheme();
   const { t: tr } = useI18n();
   const pending = usePendingApprovals();
-  const team = hasTeamTab(useSession().data?.role);
-  const hidden = team?'work':'my-team';
+  const hidden = team ? 'work' : 'my-team';
   return (
     <NativeTabs
       tintColor={t.colors.primary}
@@ -84,12 +99,11 @@ function DeviceTabs() {
   );
 }
 
-function WebTabs() {
+function WebTabs({ team }: { team: boolean }) {
   const t = useTheme();
   const { t: tr } = useI18n();
   const pending = usePendingApprovals();
-  const team = hasTeamTab(useSession().data?.role);
-  const hidden = team?'work':'my-team';
+  const hidden = team ? 'work' : 'my-team';
   const android = t.flavor === 'android';
   return (
     <Tabs

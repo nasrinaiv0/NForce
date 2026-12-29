@@ -673,3 +673,11 @@ Changed files in this commit
 - `scripts/check-web-config.test.cjs`
 - `scripts/clock-reconnect-smoke.cjs`
 - `scripts/workforce-browser-smoke.cjs`
+
+## 2026-12-29 01:11 UTC — Preserve manager links during startup
+
+- OpenAI Codex, `redesign/manager-workspace`, parent `0c93f6ffcb33807b61bdb72acf6b99ffbfd6a297`. P0 manager access and My Team. No PR or issue assigned.
+- Previous commit verified on GitHub. Vercel Git deployment reported `git_info_fail` before build. Uploaded the tested static output directly with the repository's rewrite and response headers. Preview and production each matched all 67 local assets. The custom domain served the production deployment with the notice and desktop routes. A fresh narrow-screen visit to My Team displayed Home over the team table. The first tab render had hidden that destination before the supervisor role loaded.
+- Changed `apps/mobile/src/app/(tabs)/_layout.tsx` to resolve session data before choosing the compact tabs. Existing loading and retry components handle slow or failed requests. Desktop sidebar navigation is unchanged. Added a cold-load regression to `scripts/workforce-browser-smoke.cjs` and appended this record to `docs/PROGRESS_LOG.md`. No other documents need a revision for a correction to existing intended behavior.
+- Verified locally using `npm run verify` (typecheck, lint, configuration, 248 app and 161 core tests), `npm run build:web`, `expo export --platform ios`, `expo export --platform android`, a fresh 390 px direct link with an employee audit click, and `node scripts/workforce-browser-smoke.cjs` (1440, 390 and 320 px). All passed. The failing production screenshot prod-my-team and corrected local link-check capture stay outside Git. No real data or credentials. Physical devices, hosted authentication and independent review remain pending.
+- No dependency, database, access policy, accounting, payroll, statutory, infrastructure or configuration change. Initial navigation waits for the existing session request on compact screens. Release operator should use the same sample-only deployment path and verify a fresh direct link. Restore the preceding sample deployment if necessary. The hosting owner should review the Git connection before relying on automated builds.

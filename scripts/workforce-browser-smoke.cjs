@@ -138,6 +138,13 @@ fs.mkdirSync(out, {recursive:true});
       await button(/Jordan Lee.*Verified/).click();
       await snapshot('audit-detail');
       assert.doesNotMatch(await page.locator('body').innerText(),/₱|Gross pay|Withholding|Net pay/i);
+      if (width === 390) {
+        await page.goto(origin + '/my-team', { waitUntil: 'domcontentloaded' });
+        await button(/Jordan Lee, Customer Success Specialist/).click();
+        await page.getByRole('tab', { name: 'Payroll audits', exact: true }).last().click();
+        await text('Verified').last().waitFor();
+        assert.doesNotMatch(await page.locator('body').innerText(), /₱|Gross pay|Withholding|Net pay|Emergency contact/i);
+      }
       await page.close();
       if (width === 1440) {
         const staff = await browser.newPage({ viewport: { width, height: 940 }, locale: 'en-US', reducedMotion: 'reduce' });
