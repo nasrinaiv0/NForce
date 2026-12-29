@@ -12,9 +12,9 @@ import { nativeSessionStorage } from './nativeSessionStorage';
  *
  * Set them as EXPO_PUBLIC_SUPABASE_URL and EXPO_PUBLIC_SUPABASE_KEY (in
  * `apps/mobile/.env.local` for development, and in the hosting provider's
- * environment for web builds). When either is missing the app runs the demo.
+ * environment for web builds). Omit both for the public demo.
  */
-export const SUPABASE_URL = (process.env.EXPO_PUBLIC_SUPABASE_URL ?? '').trim();
+export const SUPABASE_URL = (process.env.EXPO_PUBLIC_SUPABASE_URL ?? '').trim().replace(/\/$/, '');
 export const SUPABASE_KEY = (process.env.EXPO_PUBLIC_SUPABASE_KEY ?? '').trim();
 export const liveConfigured = /^https:\/\/[a-z0-9-]+\.supabase\.co$/.test(SUPABASE_URL) && SUPABASE_KEY.length > 20;
 

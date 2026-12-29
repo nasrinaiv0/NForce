@@ -39,7 +39,7 @@ import {
   signedDuration,
   sortRows,
 } from '@/components/Workspace';
-import { api, keys, errorMessage, newIdempotencyKey, useDirectory, useSession } from '@/data/queries';
+import { api, keys, errorMessage, newIdempotencyKey, useDirectory, useSession, useTimesheet, useTimesheetAction } from '@/data/queries';
 import type { SessionInfo } from '@/data/types';
 import {
   effectiveMinutes,
@@ -349,6 +349,10 @@ export function EmployeeWeek({
   const [notice, setNotice] = useState('');
   const day = w.days.find((d) => d.date === selected);
   const pending = (date: DateKey) => history.some((c) => c.workDate === date && c.status === 'pending');
+  const canSubmit = backend === 'demo' && w.depth === 0 && sync && (w.status === 'draft' || w.status === 'returned')
+    && addDays(start, 6) < today && !w.days.some(d => d.open || pending(d.date));
+  const sheet = useTimesheet(w.userId, start, canSubmit);
+  const submit = useTimesheetAction();
   const editing = w.mode !== 'view' && w.status !== 'locked' && w.depth > 0 && sync;
   const allowed = (d: WorkDay) => editing && d.date <= today && !d.open && !pending(d.date);
   const time = (ts: string | null) => (ts ? i.time(ts, tz) : '—');
@@ -469,6 +473,18 @@ export function EmployeeWeek({
             {i.t('desk.hoursOnly')}
           </Text>
         </>
+      )}
+      {canSubmit && !sheet.isError && sheet.data?.isMine && sheet.data.actions.includes('submit') && (
+        <Button
+          title={i.t('timesheet.action.submit')}
+          loading={submit.isPending}
+          onPress={() => submit.mutate({ action: 'submit', periodStart: start })}
+        />
+      )}
+      {submit.isError && (
+        <Text variant="footnote" color="danger" accessibilityRole="alert">
+          {errorMessage(submit.error, i.t('common.errorBody'))}
+        </Text>
       )}
       {(backend === 'demo' || w.depth === 0) && (
         <Touchable

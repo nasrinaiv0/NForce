@@ -9,19 +9,25 @@
   "scripts": {
     "typecheck": "npm run typecheck --workspaces --if-present",
     "lint": "npm run lint --workspaces --if-present",
-    "test": "npm run test --workspaces --if-present",
+    "test": "node --test scripts/check-web-config.test.cjs && npm run test --workspaces --if-present",
     "test:db": "./scripts/test-db.sh",
     "verify": "npm run typecheck && npm run lint && npm run test",
     "start": "npm run start -w @nforce/mobile",
     "web": "npm run web -w @nforce/mobile",
-    "build:web": "npm run export:web -w @nforce/mobile"
+    "build:web": "node scripts/check-web-config.cjs && npm run export:web -w @nforce/mobile --"
+  },
+  "devDependencies": {
+    "@expo/env": "2.6.0"
   },
   "engines": {
     "node": ">=20"
   },
   "overrides": {
     "@expo/fingerprint@0.21.10": {
-      "minimatch": "11.0.9"
+      "minimatch": "11.0.30"
+    },
+    "react-native-svg@15.16.0": {
+      "css-select": "7.0.0"
     }
   }
 }

@@ -4,9 +4,10 @@ import * as SplashScreen from 'expo-splash-screen';
 import { StatusBar } from 'expo-status-bar';
 import * as SystemUI from 'expo-system-ui';
 import { useEffect, useMemo } from 'react';
-import { View } from 'react-native';
+import { Platform, View } from 'react-native';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 
+import { Text } from '@/components/Text';
 import { Recovery } from '@/components/Recovery';
 import { ErrorState } from '@/components/Screen';
 import { queryClient, resetSession } from '@/data/queries';
@@ -106,6 +107,15 @@ function AppShell() {
   return (
     <NavigationThemeProvider value={navTheme}>
       <StatusBar style={t.scheme === 'dark' ? 'light' : 'dark'} />
+      {!live && Platform.OS === 'web' && (
+        <View style={{ backgroundColor: t.colors.background }}>
+          <View style={{ backgroundColor: t.colors.warningContainer, paddingHorizontal: 12, paddingVertical: 6 }}>
+            <Text variant="caption" weight="600" color="warning" align="center">
+              {tr('auth.demoNotice')}
+            </Text>
+          </View>
+        </View>
+      )}
       <Stack screenOptions={{ headerShown: false, contentStyle: { backgroundColor: t.colors.background } }}>
         <Stack.Protected guard={needsSignIn}>
           <Stack.Screen name="sign-in" />

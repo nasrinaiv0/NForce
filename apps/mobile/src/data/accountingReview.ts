@@ -1,4 +1,22 @@
+import { addDays, isDateKey, isoWeekday, type DateKey } from '@nforce/core';
 import { z } from 'zod';
+
+/** Route parameters may be repeated, malformed or refer to a future week. */
+export function reviewWeek(requested: unknown, today: DateKey): DateKey {
+  const current = addDays(today, 1 - isoWeekday(today));
+  return typeof requested === 'string' && isDateKey(requested) && isoWeekday(requested) === 1 && requested <= current
+    ? requested
+    : addDays(current, -7);
+}
+
+/** Keep the server precision and allow totals over 24 hours. */
+export function reviewDuration(raw: string): string {
+  const [whole, fraction] = raw.split('.');
+  const total = Number(whole);
+  const padded = (n: number) => String(n).padStart(2, '0');
+  return [Math.floor(total / 3600), padded(Math.floor(total / 60) % 60), padded(total % 60)].join(':') +
+    (fraction ? '.' + fraction : '');
+}
 
 const seconds = z.string().regex(/^\d{1,12}(?:\.\d{1,6})?$/);
 const micros = (v: string): bigint => { const [whole = '0', fraction = ''] = v.split('.'); return BigInt(whole) * 1000000n + BigInt(fraction.padEnd(6, '0')); };

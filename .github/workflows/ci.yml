@@ -57,7 +57,7 @@ jobs:
           const assert = require('node:assert/strict');
           const fromFingerprint = require('node:module').createRequire(require.resolve('@expo/fingerprint'));
           const { minimatch, Minimatch } = fromFingerprint('minimatch');
-          assert.equal(fromFingerprint('minimatch/package.json').version, '11.0.9');
+          assert.equal(fromFingerprint('minimatch/package.json').version, '11.0.30');
           assert.equal(minimatch('android/app/build.gradle', '**/*.gradle'), true);
           assert.equal(new Minimatch('**/node_modules/**', { dot: true }).match('app/node_modules/example/index.js'), true);
           assert.equal(minimatch('app/src/index.ts', '**/*.gradle'), false);

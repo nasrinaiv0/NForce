@@ -633,3 +633,43 @@ OpenAI Codex, redesign/manager-workspace, parent 62767d25322b55a8fc9c74e6b740686
 - `scripts/clock-reconnect-smoke.cjs`
 - `supabase/migrations/20261228130000_clock_reconnect.sql`
 - `supabase/tests/live_app.test.sql`
+
+## 2026-12-29 01:02 UTC — Public sample workspace release
+
+- OpenAI Codex on `redesign/manager-workspace`, parent `ae2446af79d7cb31a39d78c02848252b592894e4`. The owner requested the public sample release while the production database is pending. No linked issue or PR. P0 workforce access, time and payroll review, workspace backlog items 1, 7, 8 and 9. Implementation verified locally. Hosted release pending at commit time.
+- The public shell identifies sample data and reload behavior in three languages. The backend follows deployment configuration on launch. Late membership responses are discarded. An outage offers retry or sign-out instead of inviting duplicate company setup. Query callbacks resolve their active session at execution time.
+- Staff can submit the previous completed demo week in the weekly table. Submission and review check open punches, pending deltas and closed periods. Totals come from the time records. Changed totals require a return and a fresh submission. The pay-code view no longer offers unsupported per-person payroll locks. Weekly status, notifications, requests, approvals and payroll refresh on submission. History keeps the selected Monday, limits future navigation and retains fractional seconds.
+- The web build checks Expo environment files and host settings without printing values. Both settings absent selects the demo. Partial, malformed and private-key configurations fail. Added a direct build dependency on the existing Expo env package. The lockfile updates cross-spawn, node-forge, minimatch and the scoped SVG selector dependencies. The CI fingerprint assertion follows the patched version. No new native library. SVG charts use app-defined primitives. The selector upgrade crosses major versions, so verify native rendering on devices before distribution.
+- Verification included `npm ci --ignore-scripts --no-audit --no-fund`, `npm ls minimatch --all`, the workflow fingerprint checks, `npm run verify` (type checking, lint, 248 mobile and 161 core tests), `node scripts/check-web-config.test.cjs` (3 tests), and `npm run test:coverage -w @nforce/core` (99.45% lines, 91.22% branches). All passed. The first npm audit attempt lacked network access. The registry check found seven advisories. After updates `npm audit --json --ignore-scripts --package-lock-only --registry=https://registry.npmjs.org` returned zero. `npm run test:db` passed 35 SQL test files and race checks on disposable PostgreSQL. No hosted data was read or migrated.
+- `npm run build:web` passed in sample and isolated fixture configurations. Forwarding the alternate export directory initially failed and was corrected in the root command. Both `expo export --platform ios` and `expo export --platform android` passed. JavaScript exports do not test physical devices. Chromium ran `scripts/workforce-browser-smoke.cjs` at 1440, 390 and 320 px, `scripts/operations-browser-smoke.cjs` at 1440 and 390 px, and `scripts/p0-6-browser-smoke.cjs` including fictional payslip evidence, role visibility, light and dark views. `scripts/clock-reconnect-smoke.cjs` verified workspace retry and one offline sync with no device timestamp using synthetic responses. All passed. Local visual evidence includes the earlier sync-demo-team and new prod-team home and profile images, prod-ops captures, and the isolated 79-file browser evidence set. New screenshots stay outside Git. `git diff --cached --check` passed.
+- The demo uses fictional in-memory records only. No hosted Supabase settings, service keys, employee data, new SQL grants, RLS changes, real money movement or legal certification. Live time submission and accounting posting remain gated. No production capacity claim. Additional queries for submission are confined to eligible demo weeks. Accessible status text, phone width and existing table navigation were checked in web exports. Independent review, screen-reader checks and hosted account tests are outstanding.
+- Release operations should deploy the verified branch revision to the existing Vercel project with both Supabase values absent, verify the custom domain and route assets, and monitor browser errors and unexpected backend changes. Roll back to the prior sample deployment or revert the entire change and rebuild if routing, rendering or sign-in regresses. No database rollback required. The hosting owner must supply a project and access for real accounts. Payroll and security reviewers still own reconciliation, external provider approval, statutory evidence and release controls. See the manager workspace document for remaining scope.
+
+Changed files in this commit
+
+- `.github/workflows/ci.yml`
+- `README.md`
+- `apps/mobile/src/app/_layout.tsx`
+- `apps/mobile/src/app/create-workspace.tsx`
+- `apps/mobile/src/components/AccountingReview.tsx`
+- `apps/mobile/src/components/TimeBreakdown.tsx`
+- `apps/mobile/src/components/TimeWorkspace.tsx`
+- `apps/mobile/src/data/accountingReview.ts`
+- `apps/mobile/src/data/mockApi.ts`
+- `apps/mobile/src/data/queries.ts`
+- `apps/mobile/src/data/supabase.ts`
+- `apps/mobile/src/i18n/en.ts`
+- `apps/mobile/src/i18n/es.ts`
+- `apps/mobile/src/i18n/fil.ts`
+- `apps/mobile/src/state/backend.ts`
+- `apps/mobile/src/state/preferences.ts`
+- `apps/mobile/test/accountingReview.test.ts`
+- `apps/mobile/test/mockApi.test.ts`
+- `docs/PROGRESS_LOG.md`
+- `docs/architecture/manager-workspace.md`
+- `package-lock.json`
+- `package.json`
+- `scripts/check-web-config.cjs`
+- `scripts/check-web-config.test.cjs`
+- `scripts/clock-reconnect-smoke.cjs`
+- `scripts/workforce-browser-smoke.cjs`

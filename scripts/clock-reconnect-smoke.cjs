@@ -15,6 +15,7 @@ const email = 'staff@example.invalid';
     events = [],
     sync = [];
   let punch;
+  let outage = true;
   page.setDefaultTimeout(10000);
   page.on('pageerror', (e) => errors.push(e.message));
   page.on('console', (msg) => {
@@ -22,7 +23,7 @@ const email = 'staff@example.invalid';
   });
   try {
     await page.addInitScript(() =>
-      localStorage.setItem('nforce.preferences.v2', JSON.stringify({ backend: 'live', locale: 'en', reduceMotion: true })),
+      localStorage.setItem('nforce.preferences.v2', JSON.stringify({ backend: 'demo', locale: 'en', reduceMotion: true })),
     );
     await page.route('**/*', async (route) => {
       const request = route.request();
@@ -44,6 +45,8 @@ const email = 'staff@example.invalid';
             user: { id: user, email, role: 'authenticated', user_metadata: {}, app_metadata: {} },
           });
         case 'my_workspaces':
+          // Simulate an unusable response before the user retries.
+          if (outage) return reply({ unavailable: true });
           return reply([{ organization_id: org, name: 'Synthetic', time_zone: 'UTC', membership_id: member, role_key: 'staff' }]);
         case 'org_directory':
           return reply([
@@ -93,6 +96,11 @@ const email = 'staff@example.invalid';
     await page.getByPlaceholder('you@company.com').fill(email);
     await page.getByPlaceholder('At least 8 characters').fill('synthetic-input');
     await page.getByRole('button', { name: 'Sign in', exact: true }).last().click();
+    await page.getByText('Workspace unavailable', { exact: true }).waitFor();
+    assert.equal(await page.getByRole('button', { name: 'Create workspace' }).count(), 0);
+    assert.equal(await page.getByText(/Sample data only/).count(), 0);
+    outage = false;
+    await page.getByRole('button', { name: 'Try again' }).click();
     await link('Clock').click();
     const action = page.getByTestId('clock-clock_in');
     await action.click({ trial: true });

@@ -2,7 +2,7 @@
 
 NForce brings schedules, timekeeping, approvals and payroll review together in role-based workspaces.
 
-> **Manager workspace candidate, 2026-12-28.** NForce includes an Expo demo and a Supabase adapter with authentication. [Manager workspace](docs/architecture/manager-workspace.md) describes the new tables, team profiles, adjustment permissions, audit visibility and outstanding release work. Live accounting writes remain restricted. See the [progress log](docs/PROGRESS_LOG.md) for local verification and limits.
+> **Manager workspace demo, 2026-12-29.** NForce includes an Expo demo and a Supabase adapter with authentication. [Manager workspace](docs/architecture/manager-workspace.md) describes the new tables, team profiles, adjustment permissions, audit visibility and outstanding release work. Live accounting writes remain restricted. See the [progress log](docs/PROGRESS_LOG.md) for local verification and limits.
 
 ## What's inside
 
@@ -26,6 +26,16 @@ npm run test:db      # database migrations + RLS tests (requires PostgreSQL 15+ 
 Native features (SF Symbols, native tabs, haptics) need a development build: `npx expo run:ios`, `npx expo run:android`, or EAS Build. They are not available in Expo Go.
 
 In the app, open **More → Settings → Workspace profile (demo)** to switch between people in a real reporting hierarchy: Staff (Jordan) → Supervisor (Maya) → Manager (Elena) → Executive (Rafael) → **Owner (Sofia, organization administration)**, plus HR (Hana), Payroll (Paulo), Operations (Ivy) and IT admin (Alex), each with different access. Navigation, home widgets, what you can see and what you can approve all change, because the (mock) server enforces permissions. **More → Settings → Customize** sets theme, accent color, density, platform look (iOS/Android), sidebar style and the Home layout. Widen the browser past 600 px to get the desktop sidebar layout.
+
+## Public demo
+
+[Open the sample workspace](https://nforce.nasrinai.com). Use fictional information only. The demo keeps record changes in the current page, so switch profiles in Settings without reloading to follow a request. Preferences such as language and layout can survive a reload.
+
+1. As Staff, open **Timesheets** and choose the previous week. Select **Submit for approval**.
+2. As Supervisor, open **Approvals**, select the timesheet row and endorse it. As Manager, review the row and approve or return it.
+3. In **My team**, open an employee to see their schedule, time, work and completed audit findings. To try an adjustment, choose an unlocked day with a completed shift. Supervisors send a proposal and Managers can apply a change directly within their reporting line.
+
+For a demo build, leave both Supabase settings unset and run `npm run build:web`. A partial configuration, malformed URL or non-public key type stops the build. The public-key format check does not verify connectivity or permissions. Test those with authorized accounts in a separate environment.
 
 ## Live mode (Supabase)
 

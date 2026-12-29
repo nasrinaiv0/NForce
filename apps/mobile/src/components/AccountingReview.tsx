@@ -9,7 +9,7 @@ import { AccountingReleaseGate } from '@/components/AccountingReleaseGate';
 import { Button } from '@/components/Button';
 import { Card } from '@/components/Surface';
 import { Text } from '@/components/Text';
-import { parseAccountingSnapshot, parseMonetarySnapshot, type AccountingScope } from '@/data/accountingReview';
+import { parseAccountingSnapshot, parseMonetarySnapshot, reviewDuration, reviewWeek, type AccountingScope } from '@/data/accountingReview';
 import { liveConfigured, supabase } from '@/data/supabase';
 import { useTheme } from '@/design/theme';
 import { useI18n } from '@/i18n';
@@ -22,13 +22,11 @@ const copy = {
   es: { title: 'Revisión contable bloqueada', hint: 'Solo registros originales bloqueados del servidor. No incluye ajustes, salarios, exportaciones ni envíos.', employees: 'Empleados', worked: 'Tiempo trabajado', overtime: 'Horas extra compensables', earlier: 'Semana anterior', later: 'Semana siguiente', waiting: 'Consultando registros…', reload: 'Consultar de nuevo', source: 'Registro original del servidor verificado' },
 } as const;
 
-function lastWeek(zone: string): DateKey {
-  const today = localDateKey(new Date(), zone) as DateKey;
-  const weekday = new Date(today + 'T12:00:00Z').getUTCDay();
-  return addDays(today, -((weekday + 6) % 7) - 7);
-}
-
-export function AccountingReview({ scope, requestedUser }: { scope: AccountingScope; requestedUser?: string | undefined }) {
+export function AccountingReview({ scope, requestedUser, requestedPeriod }: {
+  scope: AccountingScope;
+  requestedUser?: string | undefined;
+  requestedPeriod?: string | undefined;
+}) {
   const t = useTheme();
   const i18n = useI18n();
   const message = copy[i18n.locale];
@@ -38,7 +36,8 @@ export function AccountingReview({ scope, requestedUser }: { scope: AccountingSc
   const organization = workspace?.organizationId;
   const user = state.userId;
   const [chosen, setChosen] = useState<DateKey | undefined>(undefined);
-  const period = chosen ?? lastWeek(workspace?.timeZone ?? 'UTC');
+  const today = localDateKey(new Date(), workspace?.timeZone ?? 'UTC');
+  const period = reviewWeek(chosen ?? requestedPeriod, today);
   const enabled = liveConfigured && state.auth === 'signed_in' && user !== undefined && organization !== undefined && (scope !== 'self' || requestedUser === undefined || requestedUser === user);
   const q = useQuery({
     queryKey: ['nforce', 'locked-review-ph-v4', user, organization, period, scope],
@@ -72,7 +71,7 @@ export function AccountingReview({ scope, requestedUser }: { scope: AccountingSc
         <Text variant="body" weight="600" tabular>{i18n.date(period)} – {i18n.date(addDays(period, 6))}</Text>
         <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: t.space.sm }}>
           <Button title={message.earlier} size="small" variant="tonal" onPress={() => setChosen(addDays(period, -7))} />
-          <Button title={message.later} size="small" variant="tonal" onPress={() => setChosen(addDays(period, 7))} />
+          <Button title={message.later} disabled={addDays(period, 7) > today} size="small" variant="tonal" onPress={() => setChosen(addDays(period, 7))} />
         </View>
       </Card>
       {scope === 'organization' && <PayrollManagementSummary snapshot={money} />}
@@ -87,12 +86,12 @@ export function AccountingReview({ scope, requestedUser }: { scope: AccountingSc
         <Card style={{ gap: t.space.md }}>
           <Text variant="caption" color="textSecondary">{message.source}</Text>
           {scope === 'organization' && <Text variant="body">{message.employees}: {i18n.number(snapshot.employeeCount)}</Text>}
-          <Text variant="body">{message.worked}: {snapshot.workedSeconds + ' s'}</Text>
-          <Text variant="body">{message.overtime}: {snapshot.overtimeSeconds + ' s'}</Text>
+          <Text variant="body">{message.worked}: {reviewDuration(snapshot.workedSeconds)}</Text>
+          <Text variant="body">{message.overtime}: {reviewDuration(snapshot.overtimeSeconds)}</Text>
           {snapshot.lines.map((line) => (
             <View key={line.code} style={{ flexDirection: 'row', justifyContent: 'space-between', gap: t.space.sm }}>
               <Text variant="body">{line.code}</Text>
-              <Text variant="body" tabular>{line.seconds + ' s'}</Text>
+              <Text variant="body" tabular>{reviewDuration(line.seconds)}</Text>
             </View>
           ))}
         </Card>

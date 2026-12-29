@@ -64,7 +64,13 @@ export async function hydratePreferences(): Promise<void> {
   try {
     const raw = await AsyncStorage.getItem(STORAGE_KEY);
     const parsed = raw === null ? null : PreferencesSchema.partial().safeParse(JSON.parse(raw));
-    preferencesStore.set({ ...(parsed?.success === true ? parsed.data : {}), hydrated: true });
+    // A change of deployment can add or remove the live backend at the same URL.
+    // Never use a cached demo choice to skip sign-in on a newly configured site.
+    preferencesStore.set({
+      ...(parsed?.success === true ? parsed.data : {}),
+      backend: DEFAULT_PREFERENCES.backend,
+      hydrated: true,
+    });
   } catch {
     preferencesStore.set({ hydrated: true });
   }

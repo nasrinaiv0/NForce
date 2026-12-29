@@ -73,7 +73,8 @@ describe('timesheets and pay categories', () => {
     expect(ts.days.filter((d) => d.overtimeMinutes > 0 && d.overtimeMinutes < 30)).toEqual([]);
     const tuesday = ts.days.find((d) => d.date === '2026-11-17');
     expect(tuesday?.pendingOvertimeMinutes).toBe(150);
-    expect(ts.status).toBe('approved');
+    expect(ts.status).toBe('draft');
+    expect(ts.actions).toEqual(['submit']);
   });
 
   it('classifies the night shift with night differential', async () => {
@@ -165,14 +166,51 @@ describe('hierarchical approvals', () => {
 
   it('submits a timesheet into the approval chain and approves it', async () => {
     as('staff');
-    await api.timesheetAction('submit', '2026-11-23').catch(() => undefined); // empty week is still submittable
-    const sheet = await api.timesheet({ periodStart: '2026-11-23' });
-    expect(sheet.status).toBe('submitted');
+    const periodStart = '2026-11-16';
+    await api.timesheetAction('submit', periodStart);
+    await rejects(api.timesheetAction('submit', periodStart), 'invalid_transition');
+    expect((await api.timesheet({ periodStart })).status).toBe('submitted');
     as('manager');
     const req = (await api.approvals()).find((a) => a.kind === 'timesheet' && a.requester.name === 'Jordan Lee');
     await api.decide(req?.id ?? '', 'approve');
     as('staff');
-    expect((await api.timesheet({ periodStart: '2026-11-23' })).status).toBe('approved');
+    expect((await api.timesheet({ periodStart })).status).toBe('approved');
+  });
+
+  it('refuses unfinished, invalid and locked weeks even for direct submissions', async () => {
+    as('staff');
+    for (const periodStart of ['2026-11-23', '2026-11-30', '2026-11-09'] as const) {
+      expect((await api.timesheet({ periodStart })).actions).toEqual([]);
+      await rejects(api.timesheetAction('submit', periodStart), 'not_ready');
+    }
+    await rejects(api.timesheetAction('submit', '2026-11-17'), 'invalid');
+  });
+
+  it('requires a fresh submission after a manager changes the submitted total', async () => {
+    const periodStart = '2026-11-16';
+    as('staff');
+    await api.timesheetAction('submit', periodStart);
+    as('supervisor');
+    const change = await api.issueAdjustment({
+      userId: UserId('u_jordan'), workDate: periodStart, deltaMinutes: 20, reason: 'Support call', key: 'support-call-20',
+    });
+    as('manager');
+    const req = (await api.approvals()).find(a => a.kind === 'timesheet' && a.requester.name === 'Jordan Lee');
+    const id = req?.id ?? '';
+    await rejects(api.decide(id, 'approve'), 'conflict');
+    await api.decide(id, 'return', 'Please review the extra support time');
+    as('staff');
+    await rejects(api.timesheetAction('submit', periodStart), 'not_ready');
+    as('manager');
+    await api.decideAdjustment(change, 'approve');
+    as('staff');
+    await api.timesheetAction('submit', periodStart);
+    as('manager');
+    await api.issueAdjustment({
+      userId: UserId('u_jordan'), workDate: periodStart, deltaMinutes: 5, reason: 'Follow up', key: 'follow-up-5',
+    });
+    const next = (await api.approvals()).find(a => a.kind === 'timesheet' && a.requester.name === 'Jordan Lee' && a.id !== id);
+    await rejects(api.decide(next?.id ?? '', 'approve'), 'conflict');
   });
 
   it('applies approved attendance corrections to the event log', async () => {

@@ -38,6 +38,7 @@ export function activeWorkspace(state: BackendState = backendStore.get()): Works
 
 let started = false;
 let sessionGeneration = 0;
+let workspaceRequest = 0;
 
 async function applySession(session: Session | null): Promise<void> {
   sessionGeneration++;
@@ -59,7 +60,8 @@ export async function reloadWorkspaces(): Promise<void> {
   const generation = sessionGeneration;
   const user = backendStore.get().userId;
   if (user === undefined) return;
-  const stillCurrent = () => generation === sessionGeneration && backendStore.get().userId === user;
+  const request = ++workspaceRequest;
+  const stillCurrent = () => request === workspaceRequest && generation === sessionGeneration && backendStore.get().userId === user;
   try {
     const workspaces = await fetchWorkspaces(supabase());
     if (stillCurrent()) backendStore.set({ workspaces, error: undefined });

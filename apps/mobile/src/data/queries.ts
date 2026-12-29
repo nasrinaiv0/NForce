@@ -108,34 +108,34 @@ export function resetSession(): Promise<void> {
 // ------------------------------------------------------------------ queries
 
 export const useSession = () => useQuery({ queryKey: keys.session(), queryFn: () => api.session(), staleTime: 30000, refetchInterval: 60000 });
-export const useAttendance = () => useQuery({ queryKey: keys.attendance(), queryFn: api.attendance });
+export const useAttendance = () => useQuery({ queryKey: keys.attendance(), queryFn: () => api.attendance() });
 export const useTasks = () => useQuery({ queryKey: keys.tasks(), queryFn: () => api.tasks(), refetchInterval: 60000 });
 export const useBalances = () => useQuery({ queryKey: keys.balances(), queryFn: () => api.balances(), refetchInterval: 60000 });
 export const useMyRequests = () => useQuery({ queryKey: keys.requests(), queryFn: () => api.myRequests(), refetchInterval: 60000 });
-export const useApproverPreview = () => useQuery({ queryKey: keys.approverPreview(), queryFn: api.approverPreview, staleTime: Infinity, retry: false });
-export const useTimesheet = (userId?: UserId, periodStart?: DateKey) =>
+export const useApproverPreview = () => useQuery({ queryKey: keys.approverPreview(), queryFn: () => api.approverPreview(), staleTime: Infinity, retry: false });
+export const useTimesheet = (userId?: UserId, periodStart?: DateKey, enabled = true) =>
   useQuery({
-    queryKey: keys.timesheet(userId, periodStart),
+    enabled, queryKey: keys.timesheet(userId, periodStart),
     queryFn: () => api.timesheet({ ...(userId !== undefined ? { userId } : {}), ...(periodStart !== undefined ? { periodStart } : {}) }),
   });
 export const useAttendanceReport = (scope: ReportScope, weeks: number, enabled=true) =>
   useQuery({ enabled, queryKey: keys.attendanceReport(scope, weeks), queryFn: () => api.attendanceReport({ scope, weeks }), staleTime: 5 * 60_000 });
 export const useExecutiveReport = (weeks: number, enabled = true) =>
   useQuery({ queryKey: keys.executiveReport(weeks), queryFn: () => api.executiveReport({ weeks }), staleTime: 30000, refetchInterval: 60000, enabled });
-export const useDirectory = (enabled=true) => useQuery({ queryKey: keys.directory(), enabled, queryFn: api.directory, staleTime: 30_000, refetchInterval: 60_000 });
+export const useDirectory = (enabled=true) => useQuery({ queryKey: keys.directory(), enabled, queryFn: () => api.directory(), staleTime: 30_000, refetchInterval: 60_000 });
 export const useProfile = (id: UserId, enabled = true) => useQuery({ queryKey: keys.profile(id), queryFn: () => api.profile(id), enabled, staleTime: 0, gcTime: 0 });
 export const useEmployeeUnits = (enabled: boolean) =>
   useQuery({ queryKey: [...keys.all, 'employee-units'], queryFn: () => api.employeeUnits(), enabled });
 export const usePayroll = (start?: DateKey) => useQuery({ queryKey: keys.payroll(start), queryFn: () => api.payroll(start) });
-export const useAdmin = () => useQuery({ queryKey: keys.admin(), queryFn: api.admin });
+export const useAdmin = () => useQuery({ queryKey: keys.admin(), queryFn: () => api.admin() });
 export const useDealActivity = (id?: string) => useQuery({
   queryKey: [...keys.deals(),id], queryFn: () => api.dealActivity(id ?? ''), enabled: !!id, staleTime: 0,
 });
 export const useSaveDeal = () => usePeopleMutation((input: Parameters<NForceApi['saveDeal']>[0]) => api.saveDeal(input));
 export const useSaveLeavePolicy = () => usePeopleMutation((input: Parameters<NForceApi['saveLeavePolicy']>[0]) => api.saveLeavePolicy(input));
 export const useSaveHoliday = () => usePeopleMutation((args: Parameters<NForceApi['saveHoliday']>) => api.saveHoliday(...args));
-export const useDeals = () => useQuery({ queryKey: keys.deals(), queryFn: api.deals });
-export const useNotifications = () => useQuery({ queryKey: keys.notifications(), queryFn: api.notifications, refetchInterval: 60_000 });
+export const useDeals = () => useQuery({ queryKey: keys.deals(), queryFn: () => api.deals() });
+export const useNotifications = () => useQuery({ queryKey: keys.notifications(), queryFn: () => api.notifications(), refetchInterval: 60_000 });
 
 export function useLockPayroll() {
   const qc = useQueryClient();
@@ -168,13 +168,13 @@ export function useMarkNotificationsRead() {
   });
 }
 
-export const useTeam = (enabled = true) => useQuery({ queryKey: keys.team(), queryFn: api.team, enabled, refetchInterval: 60_000 });
+export const useTeam = (enabled = true) => useQuery({ queryKey: keys.team(), queryFn: () => api.team(), enabled, refetchInterval: 60_000 });
 
 export const useTeamSchedule = (from: DateKey, days: number, enabled = true) => {
   const to = addDays(from, days - 1);
   return useQuery({ queryKey: keys.roster(from, to), queryFn: () => api.teamSchedule(from, to), staleTime: 30000, refetchInterval: 60000, enabled });
 };
-export const useLeaveTypes = () => useQuery({ queryKey: [...keys.all, 'leave-types'] as const, queryFn: api.leaveTypes, staleTime: Infinity });
+export const useLeaveTypes = () => useQuery({ queryKey: [...keys.all, 'leave-types'] as const, queryFn: () => api.leaveTypes(), staleTime: Infinity });
 export const useShifts = (from: DateKey, days: number) => {
   const to = addDays(from, days - 1);
   return useQuery({ queryKey: keys.shifts(from, to), queryFn: () => api.shifts(from, to), staleTime: 30000, refetchInterval: 60000 });
@@ -184,7 +184,7 @@ export const useApprovals = (enabled = true) =>
   useQuery({ queryKey: keys.approvals(), queryFn: () => api.approvals(), enabled, refetchInterval: 30000 });
 
 export const useTeamPulse = (enabled = true) =>
-  useQuery({ queryKey: keys.teamPulse(), queryFn: api.teamPulse, enabled, refetchInterval: 60_000 });
+  useQuery({ queryKey: keys.teamPulse(), queryFn: () => api.teamPulse(), enabled, refetchInterval: 60_000 });
 
 // ------------------------------------------------------------------ mutations
 
@@ -284,10 +284,9 @@ export function useTimesheetAction() {
   return useMutation({
     mutationFn: ({ action, periodStart, reason }: { action: TimesheetAction; periodStart: DateKey; reason?: string }) =>
       api.timesheetAction(action, periodStart, reason),
-    onSuccess: () => {
-      void qc.invalidateQueries({ queryKey: keys.timesheets() });
-      void qc.invalidateQueries({ queryKey: keys.requests() });
-    },
+    onSuccess: () => Promise.all(['timesheet', 'my-requests', 'weekly-time', 'approvals', 'notifications', 'payroll'].map(
+      name => qc.invalidateQueries({ queryKey: [...keys.all, name] }),
+    )),
   });
 }
 

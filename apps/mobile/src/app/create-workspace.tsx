@@ -7,7 +7,7 @@ import { Text } from '@/components/Text';
 import { errorMessage } from '@/data/queries';
 import { haptics } from '@/design/haptics';
 import { useI18n } from '@/i18n';
-import { createWorkspace, signOut, switchToDemo, useBackend } from '@/state/backend';
+import { createWorkspace, reloadWorkspaces, signOut, switchToDemo, useBackend } from '@/state/backend';
 
 const deviceTimeZone = (): string => {
   try {
@@ -31,6 +31,27 @@ export default function CreateWorkspaceScreen() {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | undefined>();
   const valid = name.trim().length >= 2 && timeZone.trim().length > 0;
+
+  if (loadError !== undefined) {
+    const retry = async (action: () => Promise<void>) => {
+      setBusy(true);
+      setError(undefined);
+      try {
+        await action();
+      } catch {
+        setError(i18n.t('common.errorBody'));
+      } finally {
+        setBusy(false);
+      }
+    };
+    return (
+      <AuthLayout title={i18n.t('auth.workspaceUnavailable')} subtitle={i18n.t('auth.workspaceRetry')}>
+        {error && <Text color="danger" accessibilityRole="alert">{error}</Text>}
+        <Button title={i18n.t('common.retry')} loading={busy} onPress={() => void retry(reloadWorkspaces)} />
+        <Button title={i18n.t('auth.signOut')} disabled={busy} variant="plain" onPress={() => void retry(signOut)} />
+      </AuthLayout>
+    );
+  }
 
   const submit = async () => {
     setBusy(true);
@@ -64,9 +85,9 @@ export default function CreateWorkspaceScreen() {
       <Text variant="caption" color="textSecondary">
         {i18n.t('auth.workspaceHint')}
       </Text>
-      {(error ?? loadError) !== undefined && (
+      {error !== undefined && (
         <Text variant="footnote" color="danger" accessibilityRole="alert">
-          {error ?? loadError}
+          {error}
         </Text>
       )}
       <Button title={i18n.t('auth.createWorkspace')} onPress={() => void submit()} disabled={!valid} loading={busy} />

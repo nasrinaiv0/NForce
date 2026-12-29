@@ -1,4 +1,4 @@
-import { UserId, addDays, formatDuration, isDateKey, type DateKey, type TimesheetStatus } from '@nforce/core';
+import { UserId, addDays, formatDuration, isDateKey, isoWeekday, localDateKey, type DateKey, type TimesheetStatus } from '@nforce/core';
 import { Stack, useLocalSearchParams } from 'expo-router';
 import { useState } from 'react';
 import { StyleSheet, View } from 'react-native';
@@ -31,10 +31,10 @@ const STATUS_TONE: Readonly<Record<TimesheetStatus, Tone>> = {
 
 export default function TimesheetScreen() {
   const backend = usePreference('backend');
-  const params = useLocalSearchParams<{ user?: string }>();
+  const params = useLocalSearchParams<{ user?: string; period?: string }>();
   return backend === 'live' ? (
     <Screen>
-      <AccountingReview scope="self" requestedUser={params.user} />
+      <AccountingReview key={params.period} scope="self" requestedUser={params.user} requestedPeriod={params.period} />
     </Screen>
   ) : (
     <DemoTimesheetScreen />
@@ -47,13 +47,15 @@ function DemoTimesheetScreen() {
   const { isDesktop } = useResponsive();
   const params = useLocalSearchParams<{ user?: string; period?: string }>();
   const userId = typeof params.user === 'string' && params.user.length > 0 ? UserId(params.user) : undefined;
-  const [period, setPeriod] = useState<DateKey | undefined>(
-    typeof params.period === 'string' && isDateKey(params.period) ? params.period : undefined,
-  );
   const session = useSession();
+  const tz = session.data?.organization.timeZone ?? 'UTC';
+  const today = localDateKey(new Date(), tz);
+  const [period, setPeriod] = useState<DateKey | undefined>(
+    typeof params.period === 'string' && isDateKey(params.period) && isoWeekday(params.period) === 1 && params.period <= today
+      ? params.period : undefined,
+  );
   const sheet = useTimesheet(userId, period);
   const act = useTimesheetAction();
-  const tz = session.data?.organization.timeZone ?? 'UTC';
 
   if (sheet.isError) {
     return (
@@ -70,7 +72,10 @@ function DemoTimesheetScreen() {
     );
   }
   const s = sheet.data;
-  const shift = (days: number) => setPeriod(addDays(s.periodStart, days));
+  const shift = (days: number) => {
+    act.reset();
+    setPeriod(addDays(s.periodStart, days));
+  };
 
   const summary = (
     <View style={{ gap: t.space.lg }}>
@@ -87,7 +92,7 @@ function DemoTimesheetScreen() {
           </View>
         )}
         <View style={styles.rowBetween}>
-          <PeriodNav i18n={i18n} sheet={s} onPrev={() => shift(-7)} onNext={() => shift(7)} />
+          <PeriodNav i18n={i18n} sheet={s} onPrev={() => shift(-7)} onNext={s.periodEnd < today ? () => shift(7) : undefined} />
           <Pill label={i18n.t(`timesheet.status.${s.status}`)} tone={STATUS_TONE[s.status]} dot />
         </View>
         <View style={[styles.kpis, { gap: t.space.md }]}>
@@ -199,7 +204,7 @@ function DemoTimesheetScreen() {
   );
 }
 
-function PeriodNav({ i18n, sheet, onPrev, onNext }: { i18n: I18n; sheet: TimesheetView; onPrev: () => void; onNext: () => void }) {
+function PeriodNav({ i18n, sheet, onPrev, onNext }: { i18n: I18n; sheet: TimesheetView; onPrev: () => void; onNext: (() => void) | undefined }) {
   const t = useTheme();
   const fmt = { month: 'short', day: 'numeric' } as const;
   const arrow = (dir: 'prev' | 'next', onPress: () => void) => (
@@ -221,7 +226,7 @@ function PeriodNav({ i18n, sheet, onPrev, onNext }: { i18n: I18n; sheet: Timeshe
       <Text variant="headline" tabular accessibilityRole="header">
         {i18n.date(sheet.periodStart, fmt)} – {i18n.date(sheet.periodEnd, fmt)}
       </Text>
-      {arrow('next', onNext)}
+      {onNext && arrow('next', onNext)}
     </View>
   );
 }

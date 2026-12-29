@@ -24,10 +24,11 @@ fs.mkdirSync(out, {recursive:true});
         return r.continue();
       });
       await page.addInitScript(() => localStorage.setItem('nforce.preferences.v2', JSON.stringify({
-        backend:'demo', persona:'supervisor',locale:'en',reduceMotion:true
+        backend:'live', persona:'supervisor',locale:'en',reduceMotion:true
       })));
       const snapshot = async name=>{
         await page.evaluate(()=>document.fonts.ready);
+        await text(/Demo · Sample data only/).waitFor({state:'visible'});
         await page.screenshot({path:path.join(out, width+'-'+name+'.png')});
         assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth <= window.innerWidth+1),name+' overflow');
         assert.deepEqual(errors, []);
@@ -138,6 +139,22 @@ fs.mkdirSync(out, {recursive:true});
       await snapshot('audit-detail');
       assert.doesNotMatch(await page.locator('body').innerText(),/₱|Gross pay|Withholding|Net pay/i);
       await page.close();
+      if (width === 1440) {
+        const staff = await browser.newPage({ viewport: { width, height: 940 }, locale: 'en-US', reducedMotion: 'reduce' });
+        staff.setDefaultTimeout(12000);
+        await staff.clock.setFixedTime(new Date('2026-12-28T05:00:00Z'));
+        await staff.addInitScript(() => localStorage.setItem('nforce.preferences.v2', JSON.stringify({
+          backend: 'demo', persona: 'staff', locale: 'en', reduceMotion: true
+        })));
+        await staff.route('**/*', r => new URL(r.request().url()).origin === origin ? r.continue() : r.abort());
+        await staff.goto(origin);
+        await staff.getByRole('link', { name: /^Timesheets(,|$)/ }).first().click();
+        const submit = staff.getByRole('button', { name: 'Submit for approval', exact: true });
+        await submit.click();
+        await staff.getByText('Submitted', { exact: true }).last().waitFor();
+        await submit.waitFor({ state: 'hidden' });
+        await staff.close();
+      }
       console.log('Passed workforce acceptance at '+width+'px');
     }
   } finally {await browser.close();}

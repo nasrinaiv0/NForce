@@ -710,7 +710,7 @@ export function createMockApi(options: MockApiOptions): NForceApi {
     });
   for (const sh of ds?.sheets ?? []) sheetState.set(sheetKey(sh.userId, sh.periodStart), sh.state);
   for (const p of ds === undefined ? people() : []) {
-    if (!['u_sam', 'u_priya', 'u_diego'].includes(p.id)) seedSheet(p.id, 'approved', p.managerId ?? p.id);
+    if (!['u_jordan', 'u_sam', 'u_priya', 'u_diego'].includes(p.id)) seedSheet(p.id, 'approved', p.managerId ?? p.id);
     for (let w = 2; w <= HISTORY_WEEKS; w++) {
       sheetState.set(sheetKey(p.id, addDays(lastWeek, -7 * (w - 1))), {
         status: 'locked',
@@ -720,15 +720,31 @@ export function createMockApi(options: MockApiOptions): NForceApi {
     }
   }
   const lockedPeriods = new Set<DateKey>(ds?.lockedPeriods ?? Array.from({ length: HISTORY_WEEKS - 1 }, (_, i) => addDays(lastWeek, -7 * (i + 1))));
-  if (ds === undefined) {
-    seedSheet('u_sam', 'submitted', 'u_sam');
-    submit(P('u_sam'), { kind: 'timesheet', periodStart: lastWeek, minutes: 40 * 60 + 35, overtimeMinutes: 35 }, ago(1440));
-  }
-
   const workforce = demoWorkforce({
     actor, people, person, members: orgMembers, sessions: sessionsIn, now, today, nextId, audit,
     status: (id, start) => lockedPeriods.has(start) ? 'locked' : stateOf(id, start).status,
   });
+
+  const sheetTotals = (p: DirectoryPerson, start: DateKey) => {
+    const days = classify(p, start);
+    const changes = workforce.forWeek(p.id, start);
+    return {
+      minutes: days.reduce((n, d) => n + d.workedMinutes, 0) +
+        changes.reduce((n, c) => n + (c.row.status === 'approved' ? c.row.deltaMinutes : 0), 0),
+      overtimeMinutes: days.reduce((n, d) => n + d.overtimeMinutes, 0),
+    };
+  };
+  const readyForSubmission = (p: DirectoryPerson, start: DateKey) =>
+    addDays(start, 6) < today() && !lockedPeriods.has(start) &&
+    !sessionsIn(p, start, addDays(start, 6)).some(s => s.clockOut === undefined) &&
+    !workforce.forWeek(p.id, start).some(c => c.row.status === 'pending') &&
+    sheetTotals(p, start).minutes > 0;
+
+  if (ds === undefined) {
+    seedSheet('u_sam', 'submitted', 'u_sam');
+    const sam = P('u_sam');
+    submit(sam, { kind: 'timesheet', periodStart: lastWeek, ...sheetTotals(sam, lastWeek) }, ago(1440));
+  }
 
   // ------------------------------------------------------------ views
   const stepViews = (s: ApprovalState): ApprovalStepView[] =>
@@ -1268,6 +1284,13 @@ export function createMockApi(options: MockApiOptions): NForceApi {
 
         // Validate dependent records BEFORE committing, so a decision is never half-applied.
         const p0 = r.payload;
+        if (p0.kind === 'timesheet' && decision === 'approve') {
+          const current = sheetTotals(requester, p0.periodStart);
+          if (!readyForSubmission(requester, p0.periodStart) || current.minutes !== p0.minutes ||
+              current.overtimeMinutes !== p0.overtimeMinutes) {
+            throw new ApiError('conflict', 'Hours changed or are under review. Return the timesheet for resubmission.');
+          }
+        }
         let sheetUpdate: SheetState | undefined;
         if (p0.kind === 'timesheet' && result.value.status !== 'pending') {
           const t = transitionTimesheet(sheetFor(requester, p0.periodStart), result.value.status === 'approved' ? 'approve' : 'return', subjectOf(me), {
@@ -1327,11 +1350,14 @@ export function createMockApi(options: MockApiOptions): NForceApi {
           if (!workforce.scope(me, target.id)) throw new ApiError('forbidden', 'This employee is outside your reporting line.');
         } else ensure('timesheet.view', target);
         let start = params.periodStart ?? weekStart(today());
+        requireWeek(start);
         // A week that just started has nothing payable yet: open last week instead.
         if (params.periodStart === undefined && classify(target, start).length === 0) start = addDays(start, -7);
         const days = classify(target, start);
         const sheet = sheetFor(target, start);
-        const actions = availableTimesheetActions(sheet, subjectOf(me), now()).filter((a) => (target.id === me.id ? a === 'submit' : a === 'lock'));
+        const actions = target.id === me.id && readyForSubmission(me, start)
+          ? availableTimesheetActions(sheet, subjectOf(me), now()).filter(a => a === 'submit')
+          : [];
         const summary = summarizePayLines(days);
         const sum = (f: (d: TimesheetDay) => number) => days.reduce((n, d) => n + f(d), 0);
         return {
@@ -1339,7 +1365,7 @@ export function createMockApi(options: MockApiOptions): NForceApi {
           isMine: target.id === me.id,
           periodStart: start,
           periodEnd: addDays(start, 6),
-          status: sheet.status,
+          status: lockedPeriods.has(start) ? 'locked' : sheet.status,
           actions,
           days,
           summary,
@@ -1362,20 +1388,13 @@ export function createMockApi(options: MockApiOptions): NForceApi {
       respond(() => {
         const me = actor();
         if (action !== 'submit') throw new ApiError('invalid', 'Timesheets are approved from the Approvals inbox.');
+        requireWeek(periodStart);
+        if (!readyForSubmission(me, periodStart)) {
+          throw new ApiError('not_ready', 'Choose a completed week with recorded hours, closed shifts and no pending adjustments.');
+        }
         const result = transitionTimesheet(sheetFor(me, periodStart), 'submit', subjectOf(me), { now: now(), ...(reason !== undefined ? { reason } : {}) });
         if (!result.ok) throw new ApiError(result.error.code, result.error.message);
-        const days = classify(me, periodStart);
-        submit(
-          me,
-          {
-            kind: 'timesheet',
-            periodStart,
-            minutes: days.reduce((n, d) => n + d.workedMinutes, 0) +
-              workforce.forWeek(me.id, periodStart).reduce((n, c) => n + (c.row.status === 'approved' ? c.row.deltaMinutes : 0), 0),
-            overtimeMinutes: days.reduce((n, d) => n + d.overtimeMinutes, 0),
-          },
-          now().toISOString(),
-        );
+        submit(me, { kind: 'timesheet', periodStart, ...sheetTotals(me, periodStart) }, now().toISOString());
         sheetState.set(sheetKey(me.id, periodStart), { status: result.value.status, history: [...result.value.history], version: result.value.version });
       }),
 
