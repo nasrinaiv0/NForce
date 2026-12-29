@@ -37,6 +37,10 @@ In the app, open **More → Settings → Workspace profile (demo)** to switch be
 
 For a demo build, leave both Supabase settings unset and run `npm run build:web`. A partial configuration, malformed URL or non-public key type stops the build. The public-key format check does not verify connectivity or permissions. Test those with authorized accounts in a separate environment.
 
+## Organization settings
+
+On desktop, select **Owner** in **More → Settings**, then open **Organization** in the sidebar. The [department setup guide](docs/architecture/organization-settings.md) covers business information, logos, departments, employee assignment, scoped restrictions, individual sales access and the source research. A production database is still required for persistent organization settings.
+
 ## Live mode (Supabase)
 
 Without configuration the app runs the built-in demo organization. Live authentication and the data adapter exist, but live accounting writes are gated pending authoritative reconciliation. **Do not apply migrations to production or use real employee records without explicit release approval.** The following instructions are for an approved, isolated test environment only. See [P0 acceptance](docs/release/p0-acceptance.md).

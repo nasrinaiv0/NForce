@@ -1,3 +1,4 @@
+import type { Identity, OrgChange, OrgSettings } from './organization';
 import type { AuditWorkspace } from './auditWorkspace';
 import type { WorkforceApi } from './workforce';
 import type {
@@ -51,6 +52,7 @@ export type DealActivity = { at: string; stage: DealStage; action: 'deal_created
 export type Holiday = AdminOverview['holidays'][number];
 
 export interface SessionInfo {
+  readonly identity?: Identity;
   readonly user: Person;
   readonly organization: { readonly id: string; readonly name: string; readonly timeZone: string };
   readonly role: RoleTemplate;
@@ -443,6 +445,8 @@ export type ClockResolution = 'recorded'|'pending'|'returned'|'cancelled'|'disca
 
 export interface NForceApi extends WorkforceApi, AuditWorkspace {
   session(): Promise<SessionInfo>;
+  organizationSettings(): Promise<OrgSettings>;
+  updateOrganization(version: number, change: OrgChange): Promise<OrgSettings>;
   attendance(): Promise<AttendanceSnapshot>;
   pendingClock(): Promise<ClockReceipt|null>;
   resolveClock(key:string, mode:'send'|'discard'):Promise<ClockResolution>;

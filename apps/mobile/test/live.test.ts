@@ -237,7 +237,7 @@ function fakeClient(state: LiveRows, rpcs: Record<string, (args: Row) => RpcResu
     rpc: (fn: string, args: Row = {}) => {
       if (fn === 'org_directory') return query(state.directory);
       calls.push({ fn, args });
-      const r = rpcs[fn]?.(args) ?? {};
+      const r = rpcs[fn]?.(args) ?? (fn === 'organization_identity' ? { data: { name: workspace.name, color: 'navy', logo: '', blocked: [] } } : {});
       return Promise.resolve({ data: r.data ?? null, error: r.error ?? null });
     },
   };
@@ -305,9 +305,19 @@ describe('live backend', () => {
     await session().markNotificationsRead([id]);
     expect((await session().notifications())[0]?.read).toBe(true);
   });
+  it('loads individual sales access from the authenticated workspace and keeps inherited edits restricted', async () => {
+    const {api}=make(U(4),{organization_identity:()=>({data:{name:'Bayside Logistics',logo:'',color:'teal',blocked:['crm.manage'],sales:'edit'}})});
+    const user=await api.session();
+    expect(user.modules).toContain('crm');
+    expect(user.capabilities.manageDeals).toBe(false);
+    await expect(api.deals()).resolves.toBeDefined();
+  });
   it('computes screens from the database rows', async () => {
-    const { api } = make(U(4));
+    const { api } = make(U(4), {
+      organization_identity: () => ({ data: { name: 'Bayside Logistics', color: 'navy', logo: '', blocked: ['work.create'] } }),
+    });
     const session = await api.session();
+    expect(session.identity?.blocked).toEqual(['work.create']);
     expect(session.user.name).toBe('Dee Lim');
     expect(session.organization).toMatchObject({ id: ORG, name: 'Bayside Logistics', timeZone: 'Asia/Manila' });
     expect((await api.tasks()).map((t) => t.title)).toEqual(['Load truck 12']);

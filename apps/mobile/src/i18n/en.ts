@@ -893,6 +893,7 @@ export const en = {
   'auth.confirmEmail': 'Check {email} and confirm your address, then sign in.',
   'auth.tryDemo': 'Explore the demo instead',
   'auth.demoHint': 'The demo uses a sample company. Nothing you do there is saved.',
+  'org.title': 'Organization',
   'auth.demoNotice': 'Demo · Sample data only · Records reset on reload',
   'auth.workspaceUnavailable': 'Workspace unavailable',
   'auth.workspaceRetry': 'We couldn’t check your workspaces. Check your connection and try again.',

@@ -34,6 +34,8 @@ export interface Subject {
   readonly organizationId: OrganizationId;
   readonly status: MembershipStatus;
   readonly roles: readonly RoleTemplate[];
+  /** Organization restrictions can only remove effective permissions. */
+  readonly restricted?: readonly Permission[];
   readonly extraGrants?: readonly Grant[];
   readonly delegations?: readonly Delegation[];
   readonly teamIds: readonly TeamId[];
@@ -115,6 +117,10 @@ export function effectiveGrants(subject: Subject, now: Date): {
   const fromRoles = mergeGrants(...subject.roles.map((r) => ROLE_GRANTS[r]), subject.extraGrants ?? []);
   const delegated = (subject.delegations ?? []).filter((d) => isActiveDelegation(d, now)).map((d) => d.grants);
   const all = mergeGrants([...fromRoles].map(([permission, scope]) => ({ permission, scope })), ...delegated);
+  for (const permission of subject.restricted ?? []) {
+    fromRoles.delete(permission);
+    all.delete(permission);
+  }
   return { fromRoles, all };
 }
 

@@ -880,6 +880,7 @@ export const fil: Messages = {
   'auth.confirmEmail': 'Tingnan ang {email}, kumpirmahin ang address, saka mag-sign in.',
   'auth.tryDemo': 'Subukan ang demo',
   'auth.demoHint': 'Sample na kumpanya ang demo. Walang naise-save doon.',
+  'org.title': 'Organisasyon',
   'auth.demoNotice': 'Demo · Halimbawang datos lang · Babalik sa dati ang mga rekord kapag ni-reload',
   'auth.workspaceUnavailable': 'Hindi mabuksan ang workspace',
   'auth.workspaceRetry': 'Hindi namin masuri ang mga workspace mo. Tingnan ang koneksyon at subukang muli.',

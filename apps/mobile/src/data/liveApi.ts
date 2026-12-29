@@ -1,3 +1,4 @@
+import { changeSchema, identitySchema, settingsSchema } from './organization';
 import { clockRecovery } from './clockRecovery';
 import { loadPayrollAudits, finishPayrollAudit, requestPayrollRelease, approvePayrollRelease } from './payrollAudit';
 import { UserId, localDateKey, type DateKey, type Task } from '@nforce/core';
@@ -45,8 +46,14 @@ export function createLiveApi(options: LiveApiOptions): NForceApi {
     const request = (async () => {
       const rows = await fetchLiveRows(client, org, localDateKey(now(), workspace.timeZone) as DateKey, workspace.timeZone, include, subject);
       const data = buildLiveData(rows, { workspace, userId: options.userId });
-      const engine = createMockApi({ dataset: data.dataset, latencyMs: 0, now, getPersona: () => 'staff' });
-      return { engine, data };
+      let adapter: NForceApi | undefined;
+      return {
+        get engine() {
+          adapter ??= createMockApi({ dataset: data.dataset, latencyMs: 0, now, getPersona: () => 'staff' });
+          return adapter;
+        },
+        data,
+      };
     })().finally(() => {
       if (loading.get(key) === request) loading.delete(key);
     });
@@ -78,6 +85,16 @@ export function createLiveApi(options: LiveApiOptions): NForceApi {
     if (id === undefined) throw new ApiError('not_found', 'That person is not in this organization.');
     return id;
   };
+  async function withIdentity(include: readonly (keyof LiveRows)[]) {
+    const [snapshot, raw] = await Promise.all([
+      load(include), rpc('organization_identity', { p_organization_id: org }),
+    ]);
+    const identity = identitySchema.parse(raw);
+    const api = createMockApi({
+      dataset: snapshot.data.dataset, viewerIdentity: identity, latencyMs: 0, now, getPersona: () => 'staff',
+    });
+    return { api, identity };
+  }
   const employeeUnits = () => rpc<EmployeeUnits>('employee_units', { p_organization_id: org });
   const saveEmployee = (input: Partial<EmployeeInput>, id?: UserId) =>
     write(async ({ data, engine: e }) => {
@@ -120,7 +137,19 @@ export function createLiveApi(options: LiveApiOptions): NForceApi {
 
   return {
     // ------------------------------------------------------------ reads
-    session: async () => (await engine([])).session(),
+    session: async () => {
+      const { api, identity } = await withIdentity([]);
+      const session = await api.session();
+      return { ...session, identity, organization: { ...session.organization, name: identity.name } };
+    },
+    organizationSettings: async () => settingsSchema.parse(await rpc('organization_settings', { p_organization_id: org })),
+    updateOrganization: async (version, change) => {
+      const value = await rpc('save_organization_settings', {
+        p_organization_id: org, p_version: version, p_change: changeSchema.parse(change),
+      });
+      refresh();
+      return settingsSchema.parse(value);
+    },
     attendance: async () => (await personal(['holidays', 'requests', 'events'])).attendance(),
     shifts: async (from, to) => (await personal(['holidays', 'requests'])).shifts(from, to),
     teamSchedule: async (from, to) => (await engine(['holidays', 'requests'])).teamSchedule(from, to),
@@ -200,7 +229,7 @@ export function createLiveApi(options: LiveApiOptions): NForceApi {
       return id;
     },
     dealActivity: (id) => rpc('crm_deal_activity',{p_organization_id: org, p_id: id}),
-    deals: async () => (await engine(['deals', 'accounts'])).deals(),
+    deals: async () => (await withIdentity(['deals', 'accounts'])).api.deals(),
     notifications: () => rpc('workforce_inbox', { p_organization_id: org }),
     markNotificationsRead: async (ids) => {
       if (ids.length) await rpc('mark_notifications_read', { p_ids: [...ids] });
@@ -329,11 +358,12 @@ export function createLiveApi(options: LiveApiOptions): NForceApi {
       throw new ApiError('forbidden', 'Live payroll locking is temporarily unavailable pending accounting validation.');
     },
 
-    moveDeal: (id, stage, reason) =>
-      write(async ({ engine: e }) => {
-        const moved = await e.moveDeal(id, stage, reason);
-        await rpc('move_deal', { p_deal_id: id, p_stage: stage, p_reason: reason ?? null });
-        return moved;
-      }),
+    moveDeal: async (id, stage, reason) => {
+      const { api } = await withIdentity(['deals', 'accounts']);
+      const moved = await api.moveDeal(id, stage, reason);
+      await rpc('move_deal', { p_deal_id: id, p_stage: stage, p_reason: reason ?? null });
+      refresh();
+      return moved;
+    },
   };
 }

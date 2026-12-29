@@ -1,3 +1,4 @@
+import { colors } from '@/data/organization';
 import { hasTeamTab } from '@/data/workforce';
 import { router, usePathname, type Href } from 'expo-router';
 import { Image, ScrollView, StyleSheet, View } from 'react-native';
@@ -34,6 +35,7 @@ export function Sidebar() {
   const pending = usePendingCount(canApprove);
   const unread = useNotifications().data?.filter((n) => !n.read).length ?? 0;
 
+  const identity = session?.identity;
   const main: Link[] = [
     { path: '/home', label: 'tabs.home', icon: 'home' },
     { path: '/work', label: 'tabs.work', icon: 'work' },
@@ -52,7 +54,7 @@ export function Sidebar() {
 
   const secondary =
     pathname.startsWith('/more') &&
-    !['/more/notifications', ...time.map((l) => l.path), ...review.map((l) => l.path)].includes(pathname);
+    !['/more/organization', '/more/notifications', ...time.map((l) => l.path), ...review.map((l) => l.path)].includes(pathname);
   const renderItem = (l: Link) => {
     const selected =
       l.path === pathname || (l.path === '/my-team' && pathname.startsWith('/my-team/')) || (l.path === '/more' && secondary);
@@ -99,16 +101,16 @@ export function Sidebar() {
   return (
     <View
       role="navigation"
-      style={[styles.root, { width: rail ? 76 : 236, paddingTop: insets.top + 14, paddingBottom: insets.bottom + 12 }]}
+      style={[styles.root, { backgroundColor: colors[identity?.color ?? 'navy'], width: rail ? 76 : 236, paddingTop: insets.top + 14, paddingBottom: insets.bottom + 12 }]}
     >
       <View style={[styles.brand, rail && styles.rail]}>
         {(!rail || compact) && (
           <View style={styles.mark}>
             <Image
-              source={require('../../assets/brand/logo.png')}
+              source={identity?.logo ? { uri: identity.logo } : require('../../assets/brand/logo.png')}
               style={styles.logo}
               resizeMode="contain"
-              accessibilityLabel="NForce"
+              accessibilityLabel={identity?.logo ? identity.name : 'NForce'}
             />
           </View>
         )}
@@ -139,6 +141,7 @@ export function Sidebar() {
         {section('desk.review', review)}
       </ScrollView>
       <View style={{ paddingHorizontal: 12, gap: 3 }}>
+        {session?.capabilities.manageSettings && renderItem({ path: '/more/organization', label: 'org.title', icon: 'settings' })}
         {renderItem({ path: '/more/notifications', label: 'notify.title', icon: 'bell', count: unread })}
         {renderItem({ path: '/more', label: 'tabs.more', icon: 'more' })}
       </View>

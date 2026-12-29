@@ -44,6 +44,8 @@ const email = 'staff@example.invalid';
             expires_in: 3600,
             user: { id: user, email, role: 'authenticated', user_metadata: {}, app_metadata: {} },
           });
+        case 'organization_identity':
+          return reply({ name: 'Synthetic', color: 'navy', logo: '', blocked: [] });
         case 'my_workspaces':
           // Simulate an unusable response before the user retries.
           if (outage) return reply({ unavailable: true });

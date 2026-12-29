@@ -1,3 +1,4 @@
+import { router } from 'expo-router';
 import { localDateKey, PERMISSIONS, ROLE_GRANTS, ROLE_TEMPLATES, mergeGrants, type Scope } from '@nforce/core';
 import { useMemo, useState } from 'react';
 import { ScrollView, StyleSheet, View } from 'react-native';
@@ -111,6 +112,9 @@ export default function AdminScreen() {
 
   return (
     <Screen onRefresh={() => admin.refetch()} maxWidth={1400}>
+      {manageCalendar && (
+        <Button variant="tonal" title={i18n.t('org.title')} icon="settings" onPress={() => router.push('/more/organization')} />
+      )}
       <SegmentedControl<Tab>
         segments={[
           { value: 'roles', label: i18n.t('admin.tab.roles') },

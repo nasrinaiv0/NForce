@@ -25,6 +25,7 @@ export default function MoreStack() {
       <Stack.Screen name="person/[id]" options={{ title: '' }} />
       <Stack.Screen name="payroll-audits" options={{ title: t('desk.audits') }} />
       <Stack.Screen name="payroll" options={{ title: t('module.payroll') }} />
+      <Stack.Screen name="organization" options={{ title: t('org.title') }} />
       <Stack.Screen name="admin" options={{ title: t('module.admin') }} />
       <Stack.Screen name="crm" options={{ title: t('module.crm') }} />
       <Stack.Screen name="notifications" options={{ title: t('notify.title') }} />

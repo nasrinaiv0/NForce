@@ -45,6 +45,7 @@ export default function WorkScreen() {
     .filter((g) => g.tasks.length > 0);
   const groups = filter === 'open' ? all.filter((g) => g.bucket !== 'done') : all;
   const shown = groups.reduce((n, g) => n + g.tasks.length, 0);
+  const canCreate = session.data && !session.data.identity?.blocked.includes('work.create');
   const openNew = () => router.push('/new-task');
 
   return (
@@ -52,7 +53,7 @@ export default function WorkScreen() {
       <Stack.Screen
         options={{
           headerRight:
-            t.flavor === 'ios'
+            canCreate && t.flavor === 'ios'
               ? () => (
                   <Touchable onPress={openNew} feedback="none" hitSlop={12} accessibilityLabel={tr('work.new')} haptic="light">
                     <Icon name="add" size={22} color={t.colors.primary} weight="semibold" />
@@ -61,7 +62,7 @@ export default function WorkScreen() {
               : undefined,
         }}
       />
-      <Screen onRefresh={() => tasks.refetch()} footer={<Fab icon="add" label={tr('work.new')} onPress={openNew} />}>
+      <Screen onRefresh={() => tasks.refetch()} footer={canCreate && <Fab icon="add" label={tr('work.new')} onPress={openNew} />}>
         <SegmentedControl<Filter>
           segments={[
             { value: 'open', label: tr('work.filter.open') },

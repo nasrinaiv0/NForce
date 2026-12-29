@@ -220,7 +220,7 @@ export function ReportProfile({ id, session, period }: { id: string; session: Se
   const roster = useReports(start);
   const employee = roster.data?.find((p) => p.userId === id);
   const lead = ['manager', 'supervisor'].includes(session.role);
-  const tasks = ['manager', 'supervisor', 'owner', 'operations'].includes(session.role);
+  const tasks = !session.identity?.blocked.includes('work.assign') && ['manager', 'supervisor', 'owner', 'operations'].includes(session.role);
   if (roster.isError)
     return (
       <Screen>
@@ -304,7 +304,7 @@ export function ReportProfile({ id, session, period }: { id: string; session: Se
           />
         </>
       )}
-      {tab === 'schedule' && (session.role === 'manager' || session.role === 'operations') && (
+      {tab === 'schedule' && !session.identity?.blocked.includes('schedule.manage') && (session.role === 'manager' || session.role === 'operations') && (
         <ScheduleEdit employee={p} zone={zone} reload={() => void roster.refetch()} />
       )}
       {lead && tab === 'time' && <ReportTime key={start} person={p} start={start} today={today} zone={zone} />}

@@ -1,3 +1,4 @@
+import { blocking, changeSchema, emptyBusiness, settingsSchema, validTarget, type Identity, type Rule } from './organization';
 import { hasTeamTab, requireWeek, type TeamReport } from './workforce';
 import { createDemoAudits } from './auditWorkspace';
 import { demoWorkforce } from './demoWorkforce';
@@ -145,6 +146,7 @@ export interface MockApiOptions {
   readonly latencyMs?: number;
   /** Real data to compute from (live mode). Omit for the generated demo organization. */
   readonly dataset?: Dataset;
+  readonly viewerIdentity?: Identity;
 }
 
 const ORG = OrganizationId('org_northwind');
@@ -293,6 +295,9 @@ export function createMockApi(options: MockApiOptions): NForceApi {
   const ds = options.dataset;
   const ORG_ID = ds?.organization.id ?? ORG;
   const ORG_NAME = ds?.organization.name ?? 'Northwind Logistics';
+  let business = emptyBusiness(ORG_NAME);
+  let restrictions: Rule[] = [];
+  let settingsVersion = 0;
   const ZONE = ds?.organization.timeZone ?? TZ;
   const HOLIDAYS = { ...(ds?.holidays ?? DEMO_HOLIDAYS) };
   const LEAVE_POLICIES = ds ? ds.policies.map(p=>({...p,annualDays:p.annualDays ?? 0,version:p.version ?? 1})) :
@@ -354,11 +359,18 @@ export function createMockApi(options: MockApiOptions): NForceApi {
   };
   const view = (p: DirectoryPerson): Person => ({ id: p.id, name: p.name, title: p.title, initials: p.initials, hue: p.hue });
   const actor = (): DirectoryPerson => person(ds !== undefined ? ds.actorId : PERSONA_USER[options.getPersona()]);
+  const salesFor = (p: DirectoryPerson) => ds
+    ? (p.id === ds.actorId ? options.viewerIdentity?.sales : undefined)
+    : restrictions.find(r => r.scope === 'employee' && r.id === p.id)?.sales;
   const subjectOf = (p: DirectoryPerson): Subject => ({
     userId: p.id,
     organizationId: ORG_ID,
     status: offboarded.has(p.id) ? 'ended' : 'active',
     roles: [p.role],
+    restricted: ds && p.id === ds.actorId ? options.viewerIdentity?.blocked ?? [] : blocking(restrictions, p.role, p.departmentId, p.id),
+    extraGrants: salesFor(p) === 'edit'
+      ? [{ permission: 'crm.view', scope: 'organization' }, { permission: 'crm.manage', scope: 'organization' }]
+      : salesFor(p) === 'view' ? [{ permission: 'crm.view', scope: 'organization' }] : [],
     teamIds: p.teamId !== undefined ? [p.teamId] : [],
     departmentId: p.departmentId,
     managerChain: chainOf(p),
@@ -573,6 +585,14 @@ export function createMockApi(options: MockApiOptions): NForceApi {
   const auditLog: { id: string; at: string; actorId: UserId; action: string; detail: string }[] = [...(ds?.audit ?? [])];
   const audit = (actorId: UserId, action: string, detail: string, at = now().toISOString()) =>
     auditLog.push({ id: nextId('aud'), at, actorId, action, detail });
+
+  function settings() {
+    const me = actor();
+    if (ds || !authorize(subjectOf(me), 'admin.settings', { organizationId: ORG_ID }, now()).allowed)
+      throw new ApiError('forbidden', 'Only workspace administrators can manage organization settings.');
+    return settingsSchema.parse({ version: settingsVersion, profile: business, departments: units.departments, rules: restrictions });
+  }
+
 
   // ------------------------------------------------------------ requests
   const requests: RequestRecord[] = [];
@@ -1026,6 +1046,38 @@ export function createMockApi(options: MockApiOptions): NForceApi {
     completeAudit: async (row, finding, note) => requiredAudits().completeAudit(row, finding, note),
     prepareRelease: async row => requiredAudits().prepareRelease(row),
     authorizeRelease: async row => requiredAudits().authorizeRelease(row),
+    organizationSettings: () => respond(settings),
+    updateOrganization: (version, input) => respond(() => {
+      settings();
+      const me = actor();
+      if (version !== settingsVersion) throw new ApiError('conflict', 'Settings changed. Reload the latest version.');
+      const parsed = changeSchema.safeParse(input);
+      if (!parsed.success) throw new ApiError('invalid', 'Check the organization details.');
+      const change = parsed.data;
+      if (change.kind === 'profile') {
+        business = change.profile;
+      } else if (change.kind === 'department') {
+        if (change.id !== null && !units.departments.some(d => d.id === change.id))
+          throw new ApiError('invalid', 'Unknown department.');
+        if (units.departments.some(d => d.id !== change.id && d.name.toLowerCase() === change.name.toLowerCase()))
+          throw new ApiError('conflict', 'This department name is already used.');
+        const id = change.id ?? nextId('dept');
+        const departments = [...units.departments.filter(d => d.id !== id), { id, name: change.name }];
+        units = { ...units, departments };
+        DEPARTMENTS[id] = change.name;
+      } else {
+        if (!isOwner(me)) throw new ApiError('forbidden', 'Only owners can change access rules.');
+        const rule = change.rule;
+        if (!validTarget(rule, units.departments, people())) throw new ApiError('invalid', 'Unknown policy target.');
+        restrictions = restrictions.filter(r => r.scope !== rule.scope || r.id !== rule.id);
+        if (rule.blocked.length || rule.sales) restrictions.push(rule);
+      }
+      settingsVersion++;
+      audit(me.id, 'organization.' + change.kind, change.kind === 'access'
+        ? change.rule.scope + ' · ' + change.rule.id + ' · ' + (change.rule.blocked.join(', ') || 'default') + ' · CRM ' + (change.rule.sales ?? 'default')
+        : 'Revision ' + settingsVersion);
+      return settings();
+    }),
     session: () =>
       respond((): SessionInfo => {
         const me = actor();
@@ -1033,7 +1085,8 @@ export function createMockApi(options: MockApiOptions): NForceApi {
         const manager = me.managerId !== undefined ? byId.get(me.managerId) : undefined;
         return {
           user: view(me),
-          organization: { id: ORG_ID, name: ORG_NAME, timeZone: ZONE },
+          organization: { id: ORG_ID, name: business.name, timeZone: ZONE },
+          identity: { sales: salesFor(me), name: business.name, logo: business.logo, color: business.color, blocked: blocking(restrictions, me.role, me.departmentId, me.id) },
           role: me.role,
           ...(me.teamName !== undefined ? { teamName: me.teamName } : {}),
           ...(manager !== undefined ? { manager: view(manager) } : {}),
@@ -1638,6 +1691,7 @@ export function createMockApi(options: MockApiOptions): NForceApi {
           replacePerson(r.newManagerId !== undefined ? { ...rest, managerId: r.newManagerId } : rest);
         }
         offboarded.add(id);
+        restrictions = restrictions.filter(r => r.scope !== 'employee' || r.id !== id);
         rebuildOrg();
         reroutePending();
         audit(me.id, 'member.offboarded', target.name);

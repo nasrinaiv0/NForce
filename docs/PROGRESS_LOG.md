@@ -681,3 +681,41 @@ Changed files in this commit
 - Changed `apps/mobile/src/app/(tabs)/_layout.tsx` to resolve session data before choosing the compact tabs. Existing loading and retry components handle slow or failed requests. Desktop sidebar navigation is unchanged. Added a cold-load regression to `scripts/workforce-browser-smoke.cjs` and appended this record to `docs/PROGRESS_LOG.md`. No other documents need a revision for a correction to existing intended behavior.
 - Verified locally using `npm run verify` (typecheck, lint, configuration, 248 app and 161 core tests), `npm run build:web`, `expo export --platform ios`, `expo export --platform android`, a fresh 390 px direct link with an employee audit click, and `node scripts/workforce-browser-smoke.cjs` (1440, 390 and 320 px). All passed. The failing production screenshot prod-my-team and corrected local link-check capture stay outside Git. No real data or credentials. Physical devices, hosted authentication and independent review remain pending.
 - No dependency, database, access policy, accounting, payroll, statutory, infrastructure or configuration change. Initial navigation waits for the existing session request on compact screens. Release operator should use the same sample-only deployment path and verify a fresh direct link. Restore the preceding sample deployment if necessary. The hosting owner should review the Git connection before relying on automated builds.
+
+## 2026-12-29 01:28 UTC — Desktop organization management
+
+- OpenAI Codex on `redesign/manager-workspace`. Parent `b6caafdbebafaa8f922a45be92d0ed7af7691d37` verified on GitHub and deployed as a sample workspace through Vercel's direct upload. All 67 files matched and the corrected mobile My Team link and audit checks passed on the public domain. No PR or issue assigned. The current request extends P0 tenant access, IT, People, Operations, Sales and workspace configuration. Desktop settings and the SQL contract are implemented and tested locally. This commit's hosted release is pending.
+- Client administrators can maintain company details, preview a workspace logo and sidebar color, and add or rename departments. Existing employee editing controls reporting lines, teams and roles. A searchable desktop table shows direct restrictions, member counts and additional sales access. English, Spanish and Filipino labels are included. Contact details stay in the administrator view. Employee-facing identity exposes workspace branding and the caller's own limits. Uploaded logos use inline PNG or JPEG data and web-only file selection. Native clients can display that branding.
+- Owners can restrict six operations for the organization, a role, a department or an employee. Denials apply after base grants. A separate owner-only per-person option permits organization-wide CRM viewing or editing. Revoking a grant leaves existing role access intact. Membership deactivation clears the individual settings. These controls preserve manager adjustment authority, payroll review boundaries and HR privacy rules. They cannot create arbitrary permission types. No financial posting, provider connection or regulatory change. The linked department guide covers use cases and first-party research from SAP, Microsoft and Oracle.
+- Added private configuration and limits, server permission checks, identity and settings RPCs, versioned changes, a membership cleanup trigger and redacted change events. No new dependencies or secrets. The migration must precede authenticated use. Use an approved isolated tenant before any live migration. Roll back a web regression to the prior sample deployment. Correct hosted policies using the owner interface or a reviewed forward migration while retaining audit and restriction records. Monitor failed saves, stale revisions, denials, asset delivery and identity errors. The permission check only evaluates restrictions for the configured actions. Large-tenant performance and independently reviewed authorization are still pending.
+- `npm run verify` passed (type checking, lint, 3 configuration checks, 254 app tests and 161 core tests). The initial type check caught color values being used in place of palette keys. The schema now validates keys. `npm run test:coverage -w @nforce/core` passed with 99.17% lines and 91.24% branches. `npm run test:db` passed all 36 SQL test files, differential and race checks on a disposable local cluster, including foreign tenants, stale edits, invalid logos, overlapping restrictions, denied writes, sales grants, audit redaction and removal of former employee access.
+- `npm run build:web` passed for sample and synthetic builds. `expo export --platform ios` and `expo export --platform android` passed. Chromium ran `scripts/organization-browser-smoke.cjs` at 1440 px including upload, preview, row filters, access and role switching. `scripts/clock-reconnect-smoke.cjs` passed with the synthetic identity response. `scripts/p0-6-browser-smoke.cjs` passed role, profile, payroll and PDF checks. Operations and workforce smoke suites passed on desktop and narrow screens before the final sales indicator was added. `git diff --cached --check` passed. Local visual evidence includes the prior prod-team home and new org-shots profile, departments, employee, access and staff captures. No screenshots, credentials or real employee data included.
+- Hosting and security owners still need a real Supabase project, hosted account and device checks, client-specific privacy review and independent release approval. Live payroll and external integrations remain gated. No production database, real client identity or paid service was provisioned.
+
+Changed files in this commit
+
+- `README.md`
+- `apps/mobile/src/app/(tabs)/more/_layout.tsx`
+- `apps/mobile/src/app/(tabs)/more/admin.tsx`
+- `apps/mobile/src/app/(tabs)/more/organization.tsx`
+- `apps/mobile/src/app/(tabs)/work/index.tsx`
+- `apps/mobile/src/components/LogoPicker.tsx`
+- `apps/mobile/src/components/MyTeam.tsx`
+- `apps/mobile/src/components/Sidebar.tsx`
+- `apps/mobile/src/data/liveApi.ts`
+- `apps/mobile/src/data/mockApi.ts`
+- `apps/mobile/src/data/organization.ts`
+- `apps/mobile/src/data/types.ts`
+- `apps/mobile/src/i18n/en.ts`
+- `apps/mobile/src/i18n/es.ts`
+- `apps/mobile/src/i18n/fil.ts`
+- `apps/mobile/src/i18n/organization.ts`
+- `apps/mobile/test/live.test.ts`
+- `apps/mobile/test/organization.test.ts`
+- `docs/PROGRESS_LOG.md`
+- `docs/architecture/organization-settings.md`
+- `packages/core/src/access/policy.ts`
+- `scripts/clock-reconnect-smoke.cjs`
+- `scripts/organization-browser-smoke.cjs`
+- `supabase/migrations/20261229000000_organization_settings.sql`
+- `supabase/tests/organization_settings.test.sql`

@@ -880,6 +880,7 @@ export const es: Messages = {
   'auth.confirmEmail': 'Revisa {email}, confirma tu dirección y luego inicia sesión.',
   'auth.tryDemo': 'Explorar la demostración',
   'auth.demoHint': 'La demostración usa una empresa de ejemplo. Nada se guarda.',
+  'org.title': 'Organización',
   'auth.demoNotice': 'Demo · Solo datos de ejemplo · Los registros se restablecen al recargar',
   'auth.workspaceUnavailable': 'Espacio no disponible',
   'auth.workspaceRetry': 'No pudimos comprobar tus espacios. Revisa la conexión e inténtalo de nuevo.',
