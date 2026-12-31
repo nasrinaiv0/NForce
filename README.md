@@ -2,7 +2,7 @@
 
 NForce brings schedules, timekeeping, approvals and payroll review together in role-based workspaces.
 
-> **Manager workspace demo, 2026-12-29.** NForce includes an Expo demo and a Supabase adapter with authentication. [Manager workspace](docs/architecture/manager-workspace.md) describes the new tables, team profiles, adjustment permissions, audit visibility and outstanding release work. Live accounting writes remain restricted. See the [progress log](docs/PROGRESS_LOG.md) for local verification and limits.
+> **Manager workspace demo, 2026-12-31.** NForce includes an Expo demo and a Supabase adapter with authentication. [Manager workspace](docs/architecture/manager-workspace.md) describes the new tables, team profiles, adjustment permissions, audit visibility and outstanding release work. Live accounting writes remain restricted. See the [progress log](docs/PROGRESS_LOG.md) for local verification and limits.
 
 ## What's inside
 
@@ -41,6 +41,8 @@ For a demo build, leave both Supabase settings unset and run `npm run build:web`
 
 On desktop, select **Owner** in **More → Settings**, then open **Organization** in the sidebar. The [department setup guide](docs/architecture/organization-settings.md) covers business information, logos, departments, employee assignment, scoped restrictions, individual sales access and the source research. A production database is still required for persistent organization settings.
 
+In **Organization → Clock activities**, choose which tags are available and which count as worked time. Break, Special Project, Coaching and Meeting are paid by default. Lunch is unpaid. The [clock and working hours guide](docs/release/organization-hours.md) covers policy changes, schedule corrections, the hours-only manager table and locked results.
+
 ## Live mode (Supabase)
 
 Without configuration the app runs the built-in demo organization. Live authentication and the data adapter exist, but live accounting writes are gated pending authoritative reconciliation. **Do not apply migrations to production or use real employee records without explicit release approval.** The following instructions are for an approved, isolated test environment only. See [P0 acceptance](docs/release/p0-acceptance.md).
@@ -54,9 +56,13 @@ Both settings are public by design. Never put a service-role or secret key in th
 
 ## Manager workspace
 
+Use **Ctrl+K** on desktop to find an authorized page or report. The [department guide](docs/product/department-workflows.md) maps access and responsibilities. The [controlled payroll checks](docs/architecture/manager-workspace.md#controlled-payroll-checks) describe the isolated weekly review, posting and dispute workflows. Their database access remains disabled by default.
+
 Use **My team** to open a report's schedule, time, audit findings and assigned work according to your permissions. Select a row in **Approvals** to review it. Use **Filters** to narrow results by employee, manager, period, team or status.
 
-After a connection failure, keep the browser page open. Clock syncs automatically on reconnect. New punches use server time at sync. A punch already received keeps its original timestamp. **Administration → Calendar & pay rules** has future holidays and leave settings. Owners can select a CRM deal to edit it and review activity.
+Open **Payroll audits → Working hours** for an employee's daily hours. Open a date in the grid or schedule to review time and preview a correction. Supervisors submit. Managers in the reporting chain can decide the request or apply a correction directly. Total deductible hours include only late and undertime. Filter up to 31 days by status, time category or clock activity. The pinned table and downloaded spreadsheet show totals for matching dates. Employees can see their own hours from the same tab.
+
+After a connection failure, keep the browser page open. Clock supports up to 24 actions for one interrupted shift and syncs automatically on reconnect. New punches use server time at sync. A punch already received keeps its original timestamp. **Administration → Calendar & pay rules** has future holidays and leave settings. In **Organization**, administrators can configure routes and reminder times for future ordinary requests. Owners can maintain sales territories, quotas and commission rules. Performance reviews have separate employee feedback and publication steps.
 
 [Review all 23 scan findings](docs/release/workspace-backlog.csv).
 

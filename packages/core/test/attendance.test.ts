@@ -35,6 +35,19 @@ describe('status machine', () => {
 });
 
 describe('replayAttendance', () => {
+  it('orders reconnect punches by server microseconds before breaking ties by ID', () => {
+    const log = [
+      ev('clock_out','2026-11-23T00:00:00.123499Z','a'),
+      ev('clock_in','2026-11-23T00:00:00.123099Z','z'),
+      ev('break_end','2026-11-23T08:00:00.123300+08:00','b'),
+      ev('break_start','2026-11-23T00:00:00.1231Z','x'),
+    ];
+    const result=replayAttendance(log,opts());
+    expect(result.exceptions).toEqual([]);
+    expect(result.sessions).toHaveLength(1);
+    expect(result.status).toBe('off');
+  });
+
   it('derives a closed session with breaks', () => {
     const log = [
       ev('clock_in', '2026-11-23T00:00:00Z'),

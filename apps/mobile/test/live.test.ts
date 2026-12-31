@@ -2,6 +2,7 @@ import { UserId } from '@nforce/core';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { describe, expect, it } from 'vitest';
 
+import { defaultHoursRule } from '@/data/hourLedger';
 import { createLiveApi } from '@/data/liveApi';
 import { buildLiveData, fetchLiveRows, toApiError, type DirectoryRow, type LiveRows, type Workspace } from '@/data/liveDataset';
 import { ApiError } from '@/data/types';
@@ -361,6 +362,38 @@ describe('live backend', () => {
     expect(await api.resolveClock('offline-001','send')).toBe('recorded');
     expect(calls).toEqual([{fn:'sync_clock_event',args:{p_organization_id:ORG,p_actor:U(3),p_key:'offline-001',p_type:'clock_in',p_source:'web'}}]);
     expect(await api.pendingClock()).toBeNull();
+  });
+
+  it('recovers one shift as an actor-bound sequence even after another timeout', async () => {
+    const started = make(U(3), { clock_for_actor: () => { throw new TypeError('offline'); } });
+    await expect(started.api.clock('clock_in', 'start-233')).rejects.toThrow();
+    const lunch = { type: 'activity', activity: 'lunch', policyVersion: 3, key: 'lunch-233' } as const;
+    const done = { type: 'clock_out', key: 'close-233' } as const;
+    await started.api.appendClock('start-233', lunch, { version: 3, rule: defaultHoursRule() });
+    await started.api.appendClock(lunch.key, done);
+    const timeout = make(U(3), { sync_clock_sequence: () => { throw new TypeError('timeout'); } });
+    await expect(timeout.api.resolveClock('start-233', 'send')).rejects.toThrow();
+    const { api, calls } = make(U(3), { sync_clock_sequence: () => ({ data: 'recorded' }) });
+    await expect(api.resolveClock('start-233', 'send')).resolves.toBe('recorded');
+    expect(calls).toEqual(timeout.calls);
+    expect(calls).toEqual([{ fn: 'sync_clock_sequence', args: {
+      p_organization_id: ORG, p_actor: U(3), p_source: 'web',
+      p_actions: [{ type: 'clock_in', key: 'start-233' }, lunch, done],
+    } }]);
+    expect(await api.pendingClock()).toBeNull();
+  });
+
+  it('keeps a refused clock-out bound to the original shift and requires explicit resolution', async () => {
+    const { api, calls } = make(U(3), {
+      clock_for_actor: () => { throw new TypeError('offline'); },
+      sync_clock_sequence: () => ({ error: { code: '22023', message: 'The shift changed' } }),
+    });
+    await expect(api.clock('clock_out', 'close-211', 'prior-shift')).rejects.toThrow();
+    await expect(api.resolveClock('close-211', 'send')).rejects.toMatchObject({ code: 'invalid' });
+    const action = { type: 'clock_out', key: 'close-211', clockInId: 'prior-shift' };
+    expect(calls.at(-1)).toMatchObject({ fn: 'sync_clock_sequence', args: { p_actions: [action] } });
+    expect(await api.pendingClock()).toEqual({ ...action, manual: true });
+    await api.resolveClock('close-211', 'discard');
   });
 
   it('stops automatic replay after a refusal, including across restarts',async()=>{

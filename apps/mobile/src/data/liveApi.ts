@@ -1,4 +1,14 @@
+import {readSales,salesInput} from './salesOps';
+import {checkReview,readPerformance,validReviewPeriod} from './performance';
+import {readReports} from './reportLookup';
+import { checkBatch,readRouting } from './approvalRouting';
+import { checkPeriod,correctionRanges,hoursConfig,activityPolicy,readHourRoster,readLedger,readTags,type Activity } from './hourLedger';
+import {liveViews} from './savedViews';
+import { batchSchema } from './directoryBatch';
+import { structureSchema,structureChange } from './structure';
+import { roleCatalogSchema, roleChangeSchema, validateExport } from './roleProfiles';
 import { changeSchema, identitySchema, settingsSchema } from './organization';
+import { clockSequence } from './clockSequence';
 import { clockRecovery } from './clockRecovery';
 import { loadPayrollAudits, finishPayrollAudit, requestPayrollRelease, approvePayrollRelease } from './payrollAudit';
 import { UserId, localDateKey, type DateKey, type Task } from '@nforce/core';
@@ -135,12 +145,51 @@ export function createLiveApi(options: LiveApiOptions): NForceApi {
     ...(r.due !== null ? { due: r.due as DateKey } : {}),
   });
 
+  const tag = async (activity:Activity,key:string,clockInId?:string,policyVersion?:number)=>{
+    if(!clockInId||policyVersion===undefined||!Number.isInteger(policyVersion)||policyVersion<0)throw new ApiError('invalid','Refresh the current shift first.');
+    await rpc('tag_clock_activity',{p_organization_id:org,p_actor:options.userId,p_activity:activity,p_key:key,p_source:source,p_clock_in:clockInId,p_version:policyVersion});
+    refresh();
+  };
   return {
+    hourRoster:async()=>readHourRoster(await rpc('working_hours_people',{p_organization_id:org,p_actor:options.userId}),org,options.userId),
+    workingHours:async q=>{
+      checkPeriod(q);
+      return readLedger(await rpc('working_hours',{p_organization_id:org,p_user_id:q.userId,p_from:q.from,p_to:q.to,p_revision:q.revision??null}),q,org,options.userId);
+    },
+    hoursSettings:async()=>hoursConfig.parse(await rpc('hours_settings',{p_organization_id:org})),
+    saveHoursSettings:async (version,rule)=>hoursConfig.parse(await rpc('save_hours_settings',{p_organization_id:org,p_version:version,p_rule:activityPolicy.parse(rule)})),
+    clockActivities:async()=>readTags(await rpc('clock_activities',{p_organization_id:org}),org,options.userId),
+    tagActivity:(activity,key,clockInId,policyVersion)=>interrupted.send({type:'activity',activity,key,...(clockInId?{clockInId}:{}),...(policyVersion!==undefined?{policyVersion}:{})},()=>tag(activity,key,clockInId,policyVersion),async()=>undefined),
     // ------------------------------------------------------------ reads
     session: async () => {
       const { api, identity } = await withIdentity([]);
       const session = await api.session();
       return { ...session, identity, organization: { ...session.organization, name: identity.name } };
+    },
+    ...liveViews(org,rpc),
+    directoryBatch: async (version,input)=>{
+      const parsed=batchSchema.parse(input);
+      const batch=parsed.kind==='invite'?{kind:parsed.kind,rows:parsed.rows.map(({name:_name,...row})=>row)}:parsed;
+      const count=await rpc<number>('apply_directory_batch',{p_organization_id:org,p_version:version,p_batch:batch});
+      refresh();
+      if(!Number.isSafeInteger(count)||count<1||count>100)throw new ApiError('invalid','Invalid import response.');
+      return count;
+    },
+    companyStructure: async () => structureSchema.parse(await rpc('company_structure',{p_organization_id:org})),
+    updateStructure: async (version,change) => {
+      const result=await rpc('save_company_structure',{p_organization_id:org,p_version:version,p_change:structureChange.parse(change)});
+      refresh();
+      return structureSchema.parse(result);
+    },
+    roleCatalog: async () => roleCatalogSchema.parse(await rpc('access_profiles', { p_organization_id: org })),
+    updateRoles: async (version,change) => {
+      const result = await rpc('save_access_profiles', { p_organization_id:org,p_version:version,p_change:roleChangeSchema.parse(change) });
+      refresh();
+      return roleCatalogSchema.parse(result);
+    },
+    authorizeExport: async (area,format,count) => {
+      validateExport([],area,format,count);
+      await rpc('authorize_table_export', { p_organization_id:org, p_area:area,p_format:format,p_count:count });
     },
     organizationSettings: async () => settingsSchema.parse(await rpc('organization_settings', { p_organization_id: org })),
     updateOrganization: async (version, change) => {
@@ -158,13 +207,52 @@ export function createLiveApi(options: LiveApiOptions): NForceApi {
     leaveTypes: async () => (await engine(['leaveTypes'])).leaveTypes(),
     myRequests: async () => (await personal(['requests', 'steps'])).myRequests(),
     previewTimeOff: async (input) => (await personal(['requests', 'holidays', 'balances', 'leaveTypes'])).previewTimeOff(input),
-    approverPreview: async () => (await engine([])).approverPreview(),
+    approvalRouting: async()=>readRouting(await rpc('approval_routing',{p_organization_id:org})),
+    saveApprovalRouting:async(raw)=>{
+      const policy=readRouting(raw);
+      return readRouting(await rpc('save_approval_routing',{p_organization_id:org,p_actor:options.userId,p_version:policy.version,p_rules:policy.rules}));
+    },
+    decideBatch:async(entries,decision,reason)=>{
+      const items=checkBatch(entries,decision,reason);
+      const count=await rpc<number>('decide_request_batch',{p_organization_id:org,p_actor:options.userId,
+        p_items:items,p_decision:decision,p_reason:reason?.trim()||null});
+      refresh();
+      if(count!==items.length)throw new ApiError('server_error','Refresh the selected requests.');
+    },
+    approverPreview:async(kind='leave')=>{
+      const [steps,policy]=await Promise.all([(await engine([])).approverPreview(kind),rpc('approval_routing',{p_organization_id:org})]);
+      return readRouting(policy).rules[kind].route==='manager' ?
+        steps.filter(s=>s.level==='manager').map(s=>({...s,status:'pending' as const})):steps;
+    },
     approvals: async () => (await engine(['requests', 'steps'])).approvals(),
     // Use targeted, server-scoped reads. A partial directory cannot establish a reporting chain.
     payrollAudits: (period) => loadPayrollAudits(client, org, options.userId, period),
     completeAudit: (row, finding, note) => finishPayrollAudit(client, org, options.userId, row, finding, note),
     prepareRelease: (row) => requestPayrollRelease(client, org, options.userId, row),
     authorizeRelease: (row) => approvePayrollRelease(client, org, options.userId, row),
+    salesWorkspace:async()=>readSales(await rpc('sales_workspace',{p_organization_id:org,p_actor:options.userId}),org,options.userId),
+    salesChange:async(input,receipt)=>{
+      const id=await rpc('change_sales',{p_organization_id:org,p_actor:options.userId,p_command:salesInput(input,receipt),p_receipt:receipt});
+      if(typeof id!=='string'||!id)throw new ApiError('invalid','Invalid sales receipt.');
+      refresh();
+      return id;
+    },
+    performance:async(period)=>{
+      if(!validReviewPeriod(period.from,period.to,localDateKey(now(),workspace.timeZone)))throw new ApiError('invalid','Choose up to 366 days through today.');
+      const data=await rpc('performance_workspace',{p_organization_id:org,p_actor:options.userId,p_from:period.from,p_to:period.to});
+      return readPerformance(data,org,options.userId,period);
+    },
+    reviewChange:async(input,receipt)=>{
+      const cmd=checkReview(input,receipt,localDateKey(now(),workspace.timeZone));
+      const id=await rpc('change_performance',{p_organization_id:org,p_actor:options.userId,p_command:cmd,p_receipt:receipt});
+      if(typeof id!=='string'||!id)throw new ApiError('invalid','Invalid review receipt.');
+      return id;
+    },
+    findReports:async(query)=>{
+      const term=query.trim();
+      if(term.length<2||term.length>64)return [];
+      return readReports(await rpc('find_reports',{p_organization_id:org,p_actor:options.userId,p_query:term}),options.userId);
+    },
     myTeam: async (start) => {
       requireWeek(start);
       return readTeam(await rpc('my_team', { p_organization_id: org, p_period_start: start }), start);
@@ -175,7 +263,8 @@ export function createLiveApi(options: LiveApiOptions): NForceApi {
     },
     adjustments: async () => readAdjustments(await rpc('workforce_adjustments', { p_organization_id: org })),
     issueAdjustment: async (input) => {
-      const id = await rpc('issue_time_adjustment', {
+      const id = await rpc(input.ranges?'issue_time_ranges':'issue_time_adjustment', {
+        ...(input.ranges?{p_ranges:correctionRanges.parse(input.ranges)}:{}),
         p_organization_id: org,
         p_user_id: input.userId,
         p_work_date: input.workDate,
@@ -237,16 +326,24 @@ export function createLiveApi(options: LiveApiOptions): NForceApi {
 
     // ------------------------------------------------------------ writes
     pendingClock: interrupted.pending,
+    appendClock: interrupted.append,
     resolveClock: (key, mode) => interrupted.resolve(key, mode, async (r) => {
+      if(r.queue?.length || (r.clockInId && r.type!=='activity')){
+        const result=await rpc<string>('sync_clock_sequence',{p_organization_id:org,p_actor:options.userId,p_source:source,p_actions:clockSequence(r)});
+        if(result!=='recorded')throw new ApiError('server_error','Cannot verify clock actions. Retry the sync.');
+        refresh();
+        return 'recorded';
+      }
+      if(r.type==='activity'){await tag(r.activity,r.key,r.clockInId,r.policyVersion);return 'recorded'}
       const result = await rpc<import('./types').ClockResolution>('sync_clock_event', {
         p_organization_id: org, p_actor: options.userId, p_type: r.type, p_key: r.key, p_source: source,
       });
       refresh();
       return result;
     }),
-    clock: async (type, key) => {
+    clock: async (type, key, clockInId) => {
       // Avoid a full organization read before a time-sensitive server stamp.
-      return interrupted.send({ type, key }, async () => {
+      return interrupted.send({ type, key,...(clockInId&&type!=='clock_in'?{clockInId}:{}) }, async () => {
         await rpc('clock_for_actor', { p_organization_id: org, p_actor: options.userId, p_type: type,
           p_idempotency_key: key, p_source: source });
       }, async () => {

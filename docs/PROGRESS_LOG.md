@@ -719,3 +719,406 @@ Changed files in this commit
 - `scripts/organization-browser-smoke.cjs`
 - `supabase/migrations/20261229000000_organization_settings.sql`
 - `supabase/tests/organization_settings.test.sql`
+
+## 2026-12-31 06:41:49 UTC — Organization settings, activity tags and daily working hours
+
+OpenAI Codex for the repository owner on `redesign/manager-workspace`. Parent `cb4092f329a30bb34a11098882b2f5ab80173679`. No issue or pull request was supplied.
+
+### Scope and status
+
+Implemented the desktop-first workspace update and tested it locally with fictional data. This covers phase 0 workspace authorization, employee lifecycle, workforce time and attendance, phase 1 review evidence, and the manager workspace scan items 5, 7, 9, 12, 15 and 18–21.
+
+- Organization administrators choose which clock activities to show and which count toward work. Regular work remains paid. Break, Special Project, Coaching and Meeting start paid. Lunch starts unpaid. Each accepted tag retains its original status. Version checks protect both stale edits and offline retries. The server assigns reconnect time.
+- Working hours use one schedule day per row. They show time, planned leave, activity durations, split overtime, local night, rest-day and holiday time, absence and excess gaps. Deductible time is limited to late plus undertime. Supervisor proposals require an in-chain Manager decision. In-chain Managers can issue directly. The signed change and original punches remain separate. Daily and weekly views use corrected bounds and immutable evidence for closed audits. Historical amounts stay outside the team response and the hours-only exports.
+- The desktop organization workspace adds role restrictions, company locations, employee fields and numbering, bulk employee changes, hierarchy, custom views, table downloads and department dashboards. The planner, HR operations and identity routes include their own restricted demo and server adapters. Saved role names cannot confer fixed Manager privileges. More groups navigation by purpose. Sign-out clears the protected navigator.
+- No hosted migration, provisioning, staff data import, payments, filing or accounting release. The public site continues to require fictional information. There are no dependency changes.
+
+### Acceptance and evidence
+
+- `npm run verify` passed TypeScript, zero-warning lint, the web configuration test, 322 mobile tests and 161 core tests. The first lint run found duplicate imports and non-strict comparisons. Fixed both. `npm run test:coverage -w @nforce/core` passed with 98.30% statements and 91.24% branches.
+- `npm run test:db` on disposable PostgreSQL ran 59 migration files and 45 SQL test files, isolation and classification checks and independent-connection tests. Targeted daily, activity, workforce and audit fixtures also passed separately. They cover two organizations, denial outside the reporting line, private evidence, stale decisions, precise boundaries, rule changes, idempotent retries and locked payroll replay. No real workspace was connected.
+- `npm run build:web` and Expo iOS and Android exports succeeded. These are bundle exports. Native installation and real identity-provider assurance remain open. Chromium checked the fictional web export at 320, 390, 1440 and 1512 pixels across the scripts below. A frozen test clock could prevent tab animations from finishing. Advancing the simulated clock fixed repeated startup checks. Fixed checked-state exposure and adjusted the security test to reopen the account after local sign-out.
+- Local browser scripts exercised the manager workspace, security challenge, role-specific payslip visibility, HR, operations, company setup, planning, approval, reversal and completed audit history. A synthetic Supabase build checked workspace recovery, offline clock-in and a Meeting tag with no client timestamps. The HR check timed out under concurrent load and passed separately. A test initially chose the planner navigation instead of the report week. Selecting the report week confirmed the published 10:00–19:00 duty in both My team and the day view. The hours script captures the changed views as `hours-rules.png`, `hours-lunch.png`, `hours-all.png`, `hours-proposal.png`, `hours-recomputed.png`, `hours-frozen.png` and `hours.xlsx` under `NFORCE_EVIDENCE`. The baseline and new evidence remain local. No screenshots or documents containing personal data are published.
+- A one-hour approved extension into night time produced 30 minutes of night hours. A direct reduction of 15 minutes reduced that value to 15. Spreadsheet cells contained numeric durations. Hours exports and the manager projection excluded salary and tax fields. The guide records the steps and default settings.
+
+### Release and recovery
+
+The hosted schema remains pending at the owner's request. Keep accounting locks, certified tax periods, external payment, government and ledger connections gated until the payroll and security owners approve staging evidence. There is no production database or approved external test provider. Use the fictional static build without backend settings. Confirm real device recovery, tenant volume, MFA, SSO, retention, leave and labor policies, backup restoration and independent review before live use. No independent reviewer signed off this change. Revert the client build or restore the previous demo alias if a release check fails. Preserve immutable audit records, pause writes and use a reviewed forward fix or verified backup if a future migration needs recovery. GitHub checks and deployment state require separate verification after publication.
+
+### Files in this change
+
+- `README.md`
+- `apps/mobile/src/app/(tabs)/clock/index.tsx`
+- `apps/mobile/src/app/(tabs)/home/index.tsx`
+- `apps/mobile/src/app/(tabs)/more/_layout.tsx`
+- `apps/mobile/src/app/(tabs)/more/attendance.tsx`
+- `apps/mobile/src/app/(tabs)/more/customize.tsx`
+- `apps/mobile/src/app/(tabs)/more/index.tsx`
+- `apps/mobile/src/app/(tabs)/more/organization.tsx`
+- `apps/mobile/src/app/(tabs)/more/payroll-audits.tsx`
+- `apps/mobile/src/app/(tabs)/more/payroll.tsx`
+- `apps/mobile/src/app/(tabs)/more/people-ops.tsx`
+- `apps/mobile/src/app/(tabs)/more/people.tsx`
+- `apps/mobile/src/app/(tabs)/more/person/[id].tsx`
+- `apps/mobile/src/app/(tabs)/more/planner.tsx`
+- `apps/mobile/src/app/(tabs)/more/security.tsx`
+- `apps/mobile/src/app/(tabs)/more/team.tsx`
+- `apps/mobile/src/app/(tabs)/schedule/index.tsx`
+- `apps/mobile/src/app/_layout.tsx`
+- `apps/mobile/src/app/sign-in.tsx`
+- `apps/mobile/src/components/ActivityPolicy.tsx`
+- `apps/mobile/src/components/ApprovalTable.tsx`
+- `apps/mobile/src/components/CompanyStructure.tsx`
+- `apps/mobile/src/components/DataTable.tsx`
+- `apps/mobile/src/components/DepartmentDashboards.tsx`
+- `apps/mobile/src/components/DeskChoices.tsx`
+- `apps/mobile/src/components/DesktopHome.tsx`
+- `apps/mobile/src/components/DirectoryBatchPanel.tsx`
+- `apps/mobile/src/components/GridTable.tsx`
+- `apps/mobile/src/components/HourDetail.tsx`
+- `apps/mobile/src/components/HoursTable.tsx`
+- `apps/mobile/src/components/ListView.tsx`
+- `apps/mobile/src/components/MyTeam.tsx`
+- `apps/mobile/src/components/OrganizationTime.tsx`
+- `apps/mobile/src/components/PayrollDisputeDashboard.tsx`
+- `apps/mobile/src/components/ReportTasks.tsx`
+- `apps/mobile/src/components/ReportingChart.tsx`
+- `apps/mobile/src/components/RoleProfiles.tsx`
+- `apps/mobile/src/components/Sidebar.tsx`
+- `apps/mobile/src/components/TableTools.tsx`
+- `apps/mobile/src/components/TimeWorkspace.tsx`
+- `apps/mobile/src/components/TimesheetTable.tsx`
+- `apps/mobile/src/components/Touchable.tsx`
+- `apps/mobile/src/components/Workspace.tsx`
+- `apps/mobile/src/components/identityAccessChallenge.tsx`
+- `apps/mobile/src/components/identityAccessGuard.tsx`
+- `apps/mobile/src/components/identityAccessLogin.tsx`
+- `apps/mobile/src/components/identityAccessPolicy.tsx`
+- `apps/mobile/src/components/peopleOpsBenefits.tsx`
+- `apps/mobile/src/components/peopleOpsHiring.tsx`
+- `apps/mobile/src/components/peopleOpsKit.tsx`
+- `apps/mobile/src/components/peopleOpsRecords.tsx`
+- `apps/mobile/src/components/rosterPlanner.tsx`
+- `apps/mobile/src/components/rosterPlannerCoverage.tsx`
+- `apps/mobile/src/components/rosterPlannerDrag.tsx`
+- `apps/mobile/src/components/rosterPlannerDrag.web.tsx`
+- `apps/mobile/src/components/rosterPlannerEditor.tsx`
+- `apps/mobile/src/components/rosterPlannerHistory.tsx`
+- `apps/mobile/src/components/rosterPlannerText.ts`
+- `apps/mobile/src/data/clockRecovery.ts`
+- `apps/mobile/src/data/demoHours.ts`
+- `apps/mobile/src/data/demoWorkforce.ts`
+- `apps/mobile/src/data/directoryBatch.ts`
+- `apps/mobile/src/data/hourEdits.ts`
+- `apps/mobile/src/data/hourLedger.ts`
+- `apps/mobile/src/data/hourQueries.ts`
+- `apps/mobile/src/data/identityAccess.ts`
+- `apps/mobile/src/data/identityAccessDemo.ts`
+- `apps/mobile/src/data/identityAccessLive.ts`
+- `apps/mobile/src/data/liveApi.ts`
+- `apps/mobile/src/data/mockApi.ts`
+- `apps/mobile/src/data/organization.ts`
+- `apps/mobile/src/data/payslipUnicodePdf.ts`
+- `apps/mobile/src/data/peopleOps.ts`
+- `apps/mobile/src/data/peopleOpsDemo.ts`
+- `apps/mobile/src/data/peopleOpsLive.ts`
+- `apps/mobile/src/data/peopleOpsQueries.ts`
+- `apps/mobile/src/data/publishedRoster.ts`
+- `apps/mobile/src/data/queries.ts`
+- `apps/mobile/src/data/resource.ts`
+- `apps/mobile/src/data/roleProfiles.ts`
+- `apps/mobile/src/data/rosterPlanner.ts`
+- `apps/mobile/src/data/rosterPlannerDemo.ts`
+- `apps/mobile/src/data/rosterPlannerLive.ts`
+- `apps/mobile/src/data/rosterPlannerOverlay.ts`
+- `apps/mobile/src/data/rosterPlannerQueries.ts`
+- `apps/mobile/src/data/savedViews.ts`
+- `apps/mobile/src/data/structure.ts`
+- `apps/mobile/src/data/tableDownload.ts`
+- `apps/mobile/src/data/tablePdf.ts`
+- `apps/mobile/src/data/types.ts`
+- `apps/mobile/src/data/workbook.ts`
+- `apps/mobile/src/data/workforce.ts`
+- `apps/mobile/src/data/workforceQueries.ts`
+- `apps/mobile/src/i18n/copy.ts`
+- `apps/mobile/src/i18n/en.ts`
+- `apps/mobile/src/i18n/es.ts`
+- `apps/mobile/src/i18n/fil.ts`
+- `apps/mobile/src/i18n/hours.ts`
+- `apps/mobile/src/i18n/identityAccess.ts`
+- `apps/mobile/src/i18n/peopleOps.ts`
+- `apps/mobile/src/state/listViews.ts`
+- `apps/mobile/test/hourLedger.test.ts`
+- `apps/mobile/test/identityAccess.test.ts`
+- `apps/mobile/test/peopleOps.test.ts`
+- `apps/mobile/test/roleProfiles.test.ts`
+- `apps/mobile/test/rosterPlanner.test.ts`
+- `apps/mobile/test/structure.test.ts`
+- `docs/PROGRESS_LOG.md`
+- `docs/release/organization-hours.md`
+- `docs/release/workspace-backlog.csv`
+- `scripts/clock-reconnect-smoke.cjs`
+- `scripts/identityAccess-browser-smoke.cjs`
+- `scripts/operations-browser-smoke.cjs`
+- `scripts/peopleOps-browser-smoke.cjs`
+- `scripts/planner-browser-smoke.cjs`
+- `scripts/workforce-browser-smoke.cjs`
+- `scripts/working-hours-browser-smoke.cjs`
+- `supabase/migrations/20261229010000_access_profiles.sql`
+- `supabase/migrations/20261229020000_company_structure.sql`
+- `supabase/migrations/20261229021000_directory_batches.sql`
+- `supabase/migrations/20261229022000_personal_views.sql`
+- `supabase/migrations/20261229030000_rosterPlanner.sql`
+- `supabase/migrations/20261229040000_identityAccess.sql`
+- `supabase/migrations/20261229050000_peopleOps.sql`
+- `supabase/migrations/20261231000000_clock_activities.sql`
+- `supabase/migrations/20261231010000_schedule_corrections.sql`
+- `supabase/migrations/20261231020000_daily_working_hours.sql`
+- `supabase/tests/access_profiles.test.sql`
+- `supabase/tests/clock_activities.test.sql`
+- `supabase/tests/company_structure.test.sql`
+- `supabase/tests/daily_working_hours.test.sql`
+- `supabase/tests/directory_batch.test.sql`
+- `supabase/tests/identityAccess.test.sql`
+- `supabase/tests/payroll_audit.test.sql`
+- `supabase/tests/peopleOps.test.sql`
+- `supabase/tests/personal_views.test.sql`
+- `supabase/tests/rosterPlanner.test.sql`
+
+## 2026-12-31 22:23:53 UTC — Desktop workforce and payroll review candidate
+
+OpenAI Codex for the repository owner on `redesign/manager-workspace`. Parent `cb4092f329a30bb34a11098882b2f5ab80173679`. No PR or issue supplied. This record extends the earlier local candidate above. All 207 files below form one proposed commit with 140 additions and 67 modifications. No file deletions, dependency changes, new secrets, hosted migrations or external payment operations.
+
+### Scope and acceptance
+
+Implemented and verified locally for the manager workspace scan items 5–7, 9–10, 12–13 and 15–23. This covers workforce time, employee access, sales, operations and HR, plus the bounded PH P0 and P1 accounting evidence chain. Hosted readiness is a separate release decision.
+
+- Employees filter personal hours. A scoped picker fetches only reporting labels for reviewers. The desktop hours table pins dates, headings and totals. Search by employee or manager and filter dates, status, clock activity and time categories. Matching dates and totals carry into downloads. Team results contain time and controlled findings. Fixed Supervisors propose changes and eligible Managers can approve or issue them directly. Underlying attendance and locked results stay immutable.
+- Organizations can choose paid and available clock activities. Unpaid time pauses work once. Paid status is captured with the tag. Schedule, half-day leave, clock targets and worked-hour previews use the published duty and the applicable lunch setting. When only a meal duration is known, the unobserved allowance is placed at mid-shift for suggested corrections and partial-day deductions. Actual pauses and worked intervals take precedence.
+- Clock recovery accepts one sequence of up to 24 actions. The server checks the account, active shift, policy, receipt and valid transitions. New punches use server time on reconnect. Web recovery is limited to the open page. Existing punches retain their original timestamps.
+- Future ordinary routing, batched decisions, in-app reminder and escalation rules, keyboard search, performance reviews, account limits and sales credit history have scoped screens and server checks. Sales credit never posts compensation. See the [department guide](product/department-workflows.md).
+- Independent weekly reconciliation, submit, lock, approved-source posting, one undispatched weekly supplemental dispute correction and read-only payment checks are available for controlled acceptance. Private grants start empty. No public action opens an accounting period. The PH evidence window, release checks and approval requirements remain in force. See [controlled payroll checks](architecture/manager-workspace.md#controlled-payroll-checks).
+
+### Verification before publication
+
+- `npm run verify` passed type checking, zero-warning lint, one web test, 354 mobile tests and 164 core tests. `npm run test:coverage -w @nforce/core` passed with 98.10% statements, 91.26% branches, 97.95% functions and 98.91% lines. `node --test scripts/ph-2316-envelope.test.mjs` passed.
+- `npm run test:db` passed 67 migrations and 52 SQL test files in disposable PostgreSQL, five exact differential fixtures, transaction contention, retry and rollback checks, and a synthetic backup and restore. Restored receipts, activity flags, access controls and historical records were checked. No hosted schema or real profile was accessed.
+- `npm run build:web` produced the sample bundle. Expo exports for iOS and Android succeeded. Chromium ran the 12 local sample scripts in this change, including the existing P0.6 check, plus the week-review and reconnect scripts against a separate simulated backend. These covered phone layouts, desktop navigation, role isolation, schedules, approvals, organization settings and a four-action reconnect sequence. The simulated build is excluded from public deployment.
+- A visual review exposed a disappearing date column even though its sticky heading passed the original test. Updated the row container and checked an actual date cell at the bottom right of a 31-day report. The first filter smoke also counted unrelated buttons during navigation. The test now waits for the target table. A half-day roster was deducting lunch twice, and an assigned duty with approved leave used weekly defaults. New failing examples now pass for both lunch settings, custom duties and an odd-minute overnight shift. An intermediate check caught an unused binding and another ran against a filter test before its implementation. Both were resolved before the full rerun.
+- Reproducible local evidence includes `hours-personal.png`, `hours-month.png`, `hours-filtered.png`, `hours-recomputed.png`, `hours-frozen.png` and `filtered-hours.xlsx` from `scripts/working-hours-browser-smoke.cjs`. The filtered workbook held exactly one matching date plus its header and total. Sample screenshots and generated artifacts are excluded from the repository.
+
+### Release conditions and recovery
+
+The release owner approved publication of these 207 files on the public redesign branch. All 18 added migrations remain pending for hosted environments. The separate public demo uses a static export with sample records and no configured backend. Roll it back by restoring the previous verified static deployment. For a future live release, preserve immutable records and suspend writes before a reviewed recovery or forward fix. Reconcile all interrupted clocks, approvals and posted revisions before resuming. Monitor stale evidence, failed synchronization, unauthorized requests and journal holds.
+
+No independent production review has been recorded. The release owner and organization administrators still need an authorized hosted workspace, real authentication and device tests, representative load, provider recovery and incident drills. Payroll and legal reviewers must approve any use beyond the bounded PH acceptance evidence. Finance must select and test payment, filing and external ledger providers. No production payroll, disbursement, filing or live data migration is claimed.
+
+### Combined file inventory
+
+- `README.md`
+- `apps/mobile/src/app/(tabs)/clock/index.tsx`
+- `apps/mobile/src/app/(tabs)/home/index.tsx`
+- `apps/mobile/src/app/(tabs)/more/_layout.tsx`
+- `apps/mobile/src/app/(tabs)/more/attendance.tsx`
+- `apps/mobile/src/app/(tabs)/more/crm.tsx`
+- `apps/mobile/src/app/(tabs)/more/customize.tsx`
+- `apps/mobile/src/app/(tabs)/more/index.tsx`
+- `apps/mobile/src/app/(tabs)/more/notifications.tsx`
+- `apps/mobile/src/app/(tabs)/more/organization.tsx`
+- `apps/mobile/src/app/(tabs)/more/payroll-audits.tsx`
+- `apps/mobile/src/app/(tabs)/more/payroll.tsx`
+- `apps/mobile/src/app/(tabs)/more/people-ops.tsx`
+- `apps/mobile/src/app/(tabs)/more/people.tsx`
+- `apps/mobile/src/app/(tabs)/more/performance.tsx`
+- `apps/mobile/src/app/(tabs)/more/person/[id].tsx`
+- `apps/mobile/src/app/(tabs)/more/planner.tsx`
+- `apps/mobile/src/app/(tabs)/more/security.tsx`
+- `apps/mobile/src/app/(tabs)/more/team.tsx`
+- `apps/mobile/src/app/(tabs)/schedule/index.tsx`
+- `apps/mobile/src/app/_layout.tsx`
+- `apps/mobile/src/app/request-overtime.tsx`
+- `apps/mobile/src/app/request-time-off.tsx`
+- `apps/mobile/src/app/sign-in.tsx`
+- `apps/mobile/src/components/AccountingReview.tsx`
+- `apps/mobile/src/components/ActivityPolicy.tsx`
+- `apps/mobile/src/components/ApprovalRouting.tsx`
+- `apps/mobile/src/components/ApprovalTable.tsx`
+- `apps/mobile/src/components/BatchApprovals.tsx`
+- `apps/mobile/src/components/ClockQueue.tsx`
+- `apps/mobile/src/components/ClockSync.tsx`
+- `apps/mobile/src/components/CompanyStructure.tsx`
+- `apps/mobile/src/components/DataTable.tsx`
+- `apps/mobile/src/components/DepartmentDashboards.tsx`
+- `apps/mobile/src/components/DeskChoices.tsx`
+- `apps/mobile/src/components/DesktopHome.tsx`
+- `apps/mobile/src/components/DirectoryBatchPanel.tsx`
+- `apps/mobile/src/components/GridTable.tsx`
+- `apps/mobile/src/components/HourDetail.tsx`
+- `apps/mobile/src/components/HourViewport.tsx`
+- `apps/mobile/src/components/HourViewport.web.tsx`
+- `apps/mobile/src/components/HoursTable.tsx`
+- `apps/mobile/src/components/ListView.tsx`
+- `apps/mobile/src/components/MyTeam.tsx`
+- `apps/mobile/src/components/OperationsPanel.tsx`
+- `apps/mobile/src/components/OrganizationTime.tsx`
+- `apps/mobile/src/components/PaymentChecks.tsx`
+- `apps/mobile/src/components/PayrollDisputeDashboard.tsx`
+- `apps/mobile/src/components/PostingReview.tsx`
+- `apps/mobile/src/components/ReportTasks.tsx`
+- `apps/mobile/src/components/ReportingChart.tsx`
+- `apps/mobile/src/components/RoleProfiles.tsx`
+- `apps/mobile/src/components/SalesOps.tsx`
+- `apps/mobile/src/components/Sidebar.tsx`
+- `apps/mobile/src/components/TableFilters.tsx`
+- `apps/mobile/src/components/TableTools.tsx`
+- `apps/mobile/src/components/TimeWorkspace.tsx`
+- `apps/mobile/src/components/TimesheetTable.tsx`
+- `apps/mobile/src/components/Touchable.tsx`
+- `apps/mobile/src/components/WeekReviewPanel.tsx`
+- `apps/mobile/src/components/Workspace.tsx`
+- `apps/mobile/src/components/WorkspaceSearch.tsx`
+- `apps/mobile/src/components/identityAccessChallenge.tsx`
+- `apps/mobile/src/components/identityAccessGuard.tsx`
+- `apps/mobile/src/components/identityAccessLogin.tsx`
+- `apps/mobile/src/components/identityAccessPolicy.tsx`
+- `apps/mobile/src/components/peopleOpsBenefits.tsx`
+- `apps/mobile/src/components/peopleOpsHiring.tsx`
+- `apps/mobile/src/components/peopleOpsKit.tsx`
+- `apps/mobile/src/components/peopleOpsRecords.tsx`
+- `apps/mobile/src/components/rosterPlanner.tsx`
+- `apps/mobile/src/components/rosterPlannerCoverage.tsx`
+- `apps/mobile/src/components/rosterPlannerDrag.tsx`
+- `apps/mobile/src/components/rosterPlannerDrag.web.tsx`
+- `apps/mobile/src/components/rosterPlannerEditor.tsx`
+- `apps/mobile/src/components/rosterPlannerHistory.tsx`
+- `apps/mobile/src/components/rosterPlannerText.ts`
+- `apps/mobile/src/data/approvalRouting.ts`
+- `apps/mobile/src/data/clockRecovery.ts`
+- `apps/mobile/src/data/clockSequence.ts`
+- `apps/mobile/src/data/demoHours.ts`
+- `apps/mobile/src/data/demoWorkforce.ts`
+- `apps/mobile/src/data/directoryBatch.ts`
+- `apps/mobile/src/data/hourEdits.ts`
+- `apps/mobile/src/data/hourLedger.ts`
+- `apps/mobile/src/data/hourQueries.ts`
+- `apps/mobile/src/data/identityAccess.ts`
+- `apps/mobile/src/data/identityAccessDemo.ts`
+- `apps/mobile/src/data/identityAccessLive.ts`
+- `apps/mobile/src/data/liveApi.ts`
+- `apps/mobile/src/data/liveDataset.ts`
+- `apps/mobile/src/data/mockApi.ts`
+- `apps/mobile/src/data/organization.ts`
+- `apps/mobile/src/data/payslipUnicodePdf.ts`
+- `apps/mobile/src/data/peopleOps.ts`
+- `apps/mobile/src/data/peopleOpsDemo.ts`
+- `apps/mobile/src/data/peopleOpsLive.ts`
+- `apps/mobile/src/data/peopleOpsQueries.ts`
+- `apps/mobile/src/data/performance.ts`
+- `apps/mobile/src/data/performanceDemo.ts`
+- `apps/mobile/src/data/postingReview.ts`
+- `apps/mobile/src/data/publishedRoster.ts`
+- `apps/mobile/src/data/queries.ts`
+- `apps/mobile/src/data/reconciliation.ts`
+- `apps/mobile/src/data/reportLookup.ts`
+- `apps/mobile/src/data/resource.ts`
+- `apps/mobile/src/data/roleProfiles.ts`
+- `apps/mobile/src/data/rosterPlanner.ts`
+- `apps/mobile/src/data/rosterPlannerDemo.ts`
+- `apps/mobile/src/data/rosterPlannerLive.ts`
+- `apps/mobile/src/data/rosterPlannerOverlay.ts`
+- `apps/mobile/src/data/rosterPlannerQueries.ts`
+- `apps/mobile/src/data/salesOps.ts`
+- `apps/mobile/src/data/salesOpsDemo.ts`
+- `apps/mobile/src/data/savedViews.ts`
+- `apps/mobile/src/data/structure.ts`
+- `apps/mobile/src/data/tableDownload.ts`
+- `apps/mobile/src/data/tablePdf.ts`
+- `apps/mobile/src/data/types.ts`
+- `apps/mobile/src/data/weekReview.ts`
+- `apps/mobile/src/data/workbook.ts`
+- `apps/mobile/src/data/workforce.ts`
+- `apps/mobile/src/data/workforceQueries.ts`
+- `apps/mobile/src/i18n/copy.ts`
+- `apps/mobile/src/i18n/en.ts`
+- `apps/mobile/src/i18n/es.ts`
+- `apps/mobile/src/i18n/fil.ts`
+- `apps/mobile/src/i18n/hours.ts`
+- `apps/mobile/src/i18n/identityAccess.ts`
+- `apps/mobile/src/i18n/peopleOps.ts`
+- `apps/mobile/src/state/listViews.ts`
+- `apps/mobile/test/approvalRouting.test.ts`
+- `apps/mobile/test/clockSequence.test.ts`
+- `apps/mobile/test/hourLedger.test.ts`
+- `apps/mobile/test/identityAccess.test.ts`
+- `apps/mobile/test/live.test.ts`
+- `apps/mobile/test/peopleOps.test.ts`
+- `apps/mobile/test/performance.test.ts`
+- `apps/mobile/test/postingReview.test.ts`
+- `apps/mobile/test/reconciliation.test.ts`
+- `apps/mobile/test/reportLookup.test.ts`
+- `apps/mobile/test/roleProfiles.test.ts`
+- `apps/mobile/test/rosterPlanner.test.ts`
+- `apps/mobile/test/salesOps.test.ts`
+- `apps/mobile/test/structure.test.ts`
+- `apps/mobile/test/weekReview.test.ts`
+- `docs/PROGRESS_LOG.md`
+- `docs/architecture/manager-workspace.md`
+- `docs/product/department-workflows.md`
+- `docs/release/organization-hours.md`
+- `docs/release/workspace-backlog.csv`
+- `packages/core/src/approvals/chain.ts`
+- `packages/core/src/attendance/attendance.ts`
+- `packages/core/src/time/time.ts`
+- `packages/core/test/approvals.test.ts`
+- `packages/core/test/attendance.test.ts`
+- `scripts/approval-routing-browser-smoke.cjs`
+- `scripts/clock-reconnect-smoke.cjs`
+- `scripts/desktop-search-browser-smoke.cjs`
+- `scripts/identityAccess-browser-smoke.cjs`
+- `scripts/operations-browser-smoke.cjs`
+- `scripts/peopleOps-browser-smoke.cjs`
+- `scripts/performance-browser-smoke.cjs`
+- `scripts/planner-browser-smoke.cjs`
+- `scripts/sales-ops-browser-smoke.cjs`
+- `scripts/test-db.sh`
+- `scripts/week-review-browser-smoke.cjs`
+- `scripts/workforce-browser-smoke.cjs`
+- `scripts/working-hours-browser-smoke.cjs`
+- `supabase/migrations/20261229010000_access_profiles.sql`
+- `supabase/migrations/20261229020000_company_structure.sql`
+- `supabase/migrations/20261229021000_directory_batches.sql`
+- `supabase/migrations/20261229022000_personal_views.sql`
+- `supabase/migrations/20261229030000_rosterPlanner.sql`
+- `supabase/migrations/20261229040000_identityAccess.sql`
+- `supabase/migrations/20261229050000_peopleOps.sql`
+- `supabase/migrations/20261231000000_clock_activities.sql`
+- `supabase/migrations/20261231010000_schedule_corrections.sql`
+- `supabase/migrations/20261231020000_daily_working_hours.sql`
+- `supabase/migrations/20261231030000_clock_sequence.sql`
+- `supabase/migrations/20261231040000_week_review.sql`
+- `supabase/migrations/20261231050000_payroll_posting.sql`
+- `supabase/migrations/20261231060000_approval_routing.sql`
+- `supabase/migrations/20261231070000_report_lookup.sql`
+- `supabase/migrations/20261231080000_performance.sql`
+- `supabase/migrations/20261231090000_sales_ops.sql`
+- `supabase/migrations/20261231100000_reconciliation.sql`
+- `supabase/tests/access_profiles.test.sql`
+- `supabase/tests/approval_routing.test.sql`
+- `supabase/tests/clock_activities.test.sql`
+- `supabase/tests/clock_sequence.test.sql`
+- `supabase/tests/company_structure.test.sql`
+- `supabase/tests/daily_working_hours.test.sql`
+- `supabase/tests/directory_batch.test.sql`
+- `supabase/tests/identityAccess.test.sql`
+- `supabase/tests/payroll_audit.test.sql`
+- `supabase/tests/payroll_posting.test.sql`
+- `supabase/tests/peopleOps.test.sql`
+- `supabase/tests/performance.test.sql`
+- `supabase/tests/personal_views.test.sql`
+- `supabase/tests/recovery_inventory.sql`
+- `supabase/tests/recovery_seed.sql`
+- `supabase/tests/recovery_verify.sql`
+- `supabase/tests/report_lookup.test.sql`
+- `supabase/tests/rosterPlanner.test.sql`
+- `supabase/tests/sales_ops.test.sql`
+- `supabase/tests/week_review.test.sql`

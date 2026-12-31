@@ -1,3 +1,5 @@
+import { useDashboard } from '@/state/listViews';
+import { useCopy } from '@/i18n/copy';
 import type { HomeWidget } from '@nforce/core';
 import { StyleSheet, View } from 'react-native';
 
@@ -38,8 +40,8 @@ export default function CustomizeScreen() {
   const density = usePreference('density');
   const flavor = usePreference('flavor');
   const sidebar = usePreference('sidebar');
-  const order = usePreference('homeOrder');
-  const hidden = usePreference('homeHidden');
+  const {order,hidden,update,failed,refresh,page}=useDashboard();
+  const copy=useCopy();
   const layout = resolveHomeLayout(session.data?.widgets ?? [], order, hidden);
 
   const move = (w: HomeWidget, delta: -1 | 1) => {
@@ -48,10 +50,10 @@ export default function CustomizeScreen() {
     const j = i + delta;
     if (i < 0 || j < 0 || j >= ids.length) return;
     [ids[i], ids[j]] = [ids[j] as HomeWidget, ids[i] as HomeWidget];
-    setPreference('homeOrder', ids);
+    update({dashboard:{order:ids,hidden}});
   };
   const toggle = (w: HomeWidget, visible: boolean) =>
-    setPreference('homeHidden', visible ? hidden.filter((x) => x !== w) : [...new Set([...hidden, w])]);
+    update({dashboard:{order,hidden:visible ? hidden.filter((x) => x !== w) : [...new Set([...hidden, w])]}});
 
   const preview = (
     <HeroCard>
@@ -138,6 +140,8 @@ export default function CustomizeScreen() {
 
   const home = (
     <ListSection title={i18n.t('customize.home')} footer={i18n.t('customize.homeFooter')}>
+      {failed&&<Button variant="plain" title={copy('Reload dashboard settings','Recargar diseño','I-load muli ang dashboard')} onPress={refresh}/>}
+      {page.active.dashboard&&<Button variant="plain" size="small" title={copy('Use department layout','Usar diseño del departamento','Gamitin ang layout ng departamento')} onPress={()=>update({dashboard:undefined})}/>}
       {layout.map(({ widget, visible }, idx) => (
         <View
           key={widget}
@@ -177,7 +181,7 @@ export default function CustomizeScreen() {
         </>
       )}
       <Card style={{ alignItems: 'center' }}>
-        <Button title={i18n.t('customize.reset')} variant="plain" onPress={resetAppearance} />
+        <Button title={i18n.t('customize.reset')} variant="plain" onPress={()=>{resetAppearance();update({dashboard:undefined})}} />
       </Card>
     </Screen>
   );

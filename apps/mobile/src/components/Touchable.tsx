@@ -51,6 +51,10 @@ export const Touchable = memo(function Touchable({
   return (
     <AnimatedPressable
       accessibilityRole="button"
+      aria-checked={rest.accessibilityState?.checked}
+      aria-expanded={rest.accessibilityState?.expanded}
+      aria-selected={rest.accessibilityState?.selected}
+      aria-busy={rest.accessibilityState?.busy}
       disabled={disabled}
       android_ripple={
         !ios && feedback !== 'none'

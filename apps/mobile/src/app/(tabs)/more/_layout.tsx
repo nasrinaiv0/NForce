@@ -1,3 +1,4 @@
+import {localized} from '@/i18n/copy';
 import { Stack } from 'expo-router';
 
 import { useStackOptions } from '@/hooks/useStackOptions';
@@ -10,6 +11,10 @@ export default function MoreStack() {
   return (
     <Stack screenOptions={options}>
       <Stack.Screen name="index" options={{ title: t('tabs.more') }} />
+      <Stack.Screen name="performance" options={{title:localized(locale)('Performance','Desempeño','Pagganap')}}/>
+      <Stack.Screen name="planner" options={{title:t('desk.planner')}}/>
+      <Stack.Screen name="people-ops" options={{title:t('desk.hr')}}/>
+      <Stack.Screen name="security" options={{title:t('desk.security')}}/>
       <Stack.Screen name="my-profile" options={{ title: personalNavigation[locale].profile }} />
       <Stack.Screen name="settings" options={{ title: personalNavigation[locale].settings }} />
       <Stack.Screen name="my-payslip" options={{ title: personalNavigation[locale].payslip }} />

@@ -169,7 +169,7 @@ function DemoPayrollScreen() {
         </Text>
       )}
       {isDesktop ? (
-        <DataTable columns={columns} rows={rows} rowKey={(r) => r.userId} sort={list.sort} onSort={list.setSort} />
+        <DataTable tools={{id:'payroll',area:'payroll'}} columns={columns} rows={rows} rowKey={(r) => r.userId} sort={list.sort} onSort={list.setSort} />
       ) : (
         <ListSection footer={i18n.t('payroll.footer')}>
           {rows.map((r, idx) => (

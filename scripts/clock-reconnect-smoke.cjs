@@ -15,6 +15,10 @@ const email = 'staff@example.invalid';
     events = [],
     sync = [];
   let punch;
+  let previousTag;
+  const recordedTags = [];
+  let dropActivity = true;
+  const sequences = [];
   let outage = true;
   page.setDefaultTimeout(10000);
   page.on('pageerror', (e) => errors.push(e.message));
@@ -44,6 +48,18 @@ const email = 'staff@example.invalid';
             expires_in: 3600,
             user: { id: user, email, role: 'authenticated', user_metadata: {}, app_metadata: {} },
           });
+        case 'identity_access_status':
+          return reply({
+            userId: user,
+            organizationId: org,
+            role: 'staff',
+            access: 'ready',
+            level: 'aal1',
+            enrolled: false,
+            requiresMfa: false,
+            sso: false,
+            expiresAt: null,
+          });
         case 'organization_identity':
           return reply({ name: 'Synthetic', color: 'navy', logo: '', blocked: [] });
         case 'my_workspaces':
@@ -72,6 +88,56 @@ const email = 'staff@example.invalid';
           ]);
         case 'attendance_events':
           return reply(events);
+        case 'clock_activities': {
+          const items = events.length ? [{ at: events[0].occurred_at, tag: 'work', paid: true }, ...recordedTags] : [];
+          return reply({
+            organizationId: org,
+            userId: user,
+            version: 2,
+            active: events.at(-1)?.type === 'clock_out' ? null : (items.at(-1)?.tag ?? null),
+            since: items.at(-1)?.at ?? null,
+            items,
+            rule: {
+              enabled: ['work', 'break', 'meeting', 'lunch'],
+              unpaid: ['lunch'],
+              deduction: 'late_undertime',
+              nightStart: 1320,
+              nightEnd: 360,
+              minimumOT: 30,
+              regular: 480,
+            },
+          });
+        }
+        case 'tag_clock_activity': {
+          const body = request.postDataJSON();
+          if (dropActivity) {
+            previousTag = body;
+            return route.abort('internetdisconnected');
+          }
+          assert.deepEqual(body, previousTag);
+          recordedTags.push({ tag: body.p_activity, paid: true, at: new Date().toISOString() });
+          return reply(null);
+        }
+        case 'sync_clock_sequence': {
+          const batch = request.postDataJSON();
+          sequences.push(batch);
+          for (const step of batch.p_actions) {
+            const at = new Date(Date.now() + events.length * 2).toISOString();
+            if (step.type === 'activity') recordedTags.push({ tag: step.activity, at, paid: step.activity !== 'lunch' });
+            if (step.type === 'activity' && step.activity !== 'lunch') continue;
+            if (step.type === 'break_end') recordedTags.push({ tag: 'work', at, paid: true });
+            events.push({
+              user_id: user,
+              id: 'event-' + events.length,
+              type: step.type === 'activity' ? 'break_start' : step.type,
+              occurred_at: at,
+              source: 'web',
+              idempotency_key: step.key,
+              note: null,
+            });
+          }
+          return reply('recorded');
+        }
         case 'clock_for_actor':
           punch = request.postDataJSON();
           return route.abort('internetdisconnected');
@@ -122,8 +188,83 @@ const email = 'staff@example.invalid';
       { p_organization_id: org, p_actor: user, p_type: 'clock_in', p_source: 'web', p_key: punch.p_idempotency_key },
     ]);
     assert.equal(events.length, 1);
+    await page
+      .getByRole('button', { name: /^Tag activity, Regular work/ })
+      .last()
+      .click();
+    await page.context().setOffline(true);
+    await page.getByRole('radio', { name: 'Meeting · Paid' }).last().click();
+    await page.getByText(/Waiting to reconnect/).waitFor();
+    assert.equal(recordedTags.length, 0);
+    assert.deepEqual(previousTag, {
+      p_actor: user,
+      p_organization_id: org,
+      p_source: 'web',
+      p_activity: 'meeting',
+      p_key: previousTag.p_key,
+      p_version: 2,
+      p_clock_in: 'clock-id',
+    });
+    assert.notEqual(previousTag.p_key, punch.p_idempotency_key);
+    await link('Home').click();
+    await page.waitForURL('**/home');
+    dropActivity = false;
+    const tagRecorded = page.waitForResponse((r) => r.url().endsWith('/rpc/tag_clock_activity'));
+    await page.context().setOffline(false);
+    await tagRecorded;
+    await link('Clock').click();
+    await page
+      .getByRole('button', { name: /^Tag activity, Meeting · Paid/ })
+      .last()
+      .waitFor();
+    assert.equal(recordedTags.length, 1);
+    assert.equal(events.length, 1);
+    dropActivity = true;
+    await page
+      .getByRole('button', { name: /^Tag activity, Meeting/ })
+      .last()
+      .click();
+    await page.context().setOffline(true);
+    await page.getByRole('radio', { name: 'Lunch · Unpaid' }).last().click();
+    await page.getByText(/Waiting to reconnect/).waitFor();
+    const follow = async (name, count) => {
+      await page
+        .getByRole('button', { name: /^Add pending action,/ })
+        .last()
+        .click();
+      await page.getByRole('radio', { name, exact: true }).last().click();
+      await page.getByText(new RegExp('Pending actions · ' + count)).waitFor();
+    };
+    await follow('Resume work', 2);
+    await follow('Break · Paid', 3);
+    await follow('Clock out', 4);
+    assert.equal(sequences.length, 0);
+    assert.equal(await page.getByRole('button', { name: /^Add pending action,/ }).count(), 0);
+    const next = page.waitForResponse((r) => r.url().endsWith('/rpc/sync_clock_sequence'));
+    await page.context().setOffline(false);
+    await next;
+    await page.getByTestId('clock-clock_in').click({ trial: true });
+    await page.getByText(/Punch confirmed/).waitFor();
+    assert.equal(sequences.length, 1);
+    assert.deepEqual(
+      sequences[0].p_actions.map(({ key, ...action }) => action),
+      [
+        { type: 'activity', activity: 'lunch', policyVersion: 2, clockInId: 'clock-id' },
+        { type: 'break_end' },
+        { type: 'activity', activity: 'break', policyVersion: 2 },
+        { type: 'clock_out' },
+      ],
+    );
+    assert.equal(sequences[0].p_actions[0].key, previousTag.p_key);
+    assert.equal(new Set(sequences[0].p_actions.map((a) => a.key)).size, 4);
+    assert.deepEqual(
+      events.map((e) => e.type),
+      ['clock_in', 'break_start', 'break_end', 'clock_out'],
+    );
     assert.deepEqual(errors, []);
-    console.log('Passed offline clock-in, automatic reconnect from Home and exactly one timestamp-free sync request.');
+    console.log(
+      'Passed offline clock-in, a paid tag from Home and a four-step shift recovery, without client timestamps or duplicate submissions.',
+    );
   } catch (e) {
     console.error((await page.locator('body').innerText()).slice(-600), errors);
     throw e;

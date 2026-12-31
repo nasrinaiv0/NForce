@@ -1,3 +1,4 @@
+import { localized } from '@/i18n/copy';
 import { router, type Href } from 'expo-router';
 import { StyleSheet, View } from 'react-native';
 
@@ -29,7 +30,8 @@ function message(n: NotificationItem, i18n: I18n, tz: string): string {
   const p = n.params;
   switch (n.kind) {
     case 'approval_needed':
-      return i18n.plural('notify.approvals', Number(p['count'] ?? 1));
+      return i18n.plural('notify.approvals', Number(p['count'] ?? 1)) +
+        (p['escalated'] ? ' · '+p['escalated']+' '+localized(i18n.locale)('overdue at the first step','pendientes en la primera etapa','lampas sa oras sa unang hakbang') : '');
     case 'request_decided':
       if (!p['by']) {
         const subject = p['kind']==='adjustment'?i18n.t('desk.adjustment'):p['kind']==='audit'?i18n.t('desk.audits'):

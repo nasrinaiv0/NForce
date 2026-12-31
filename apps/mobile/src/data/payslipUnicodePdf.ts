@@ -31,6 +31,10 @@ export function renderUnicodePayslip(lines:readonly string[]):string{
   if(page.length>0&&page.length+wrapped.length>52){page=[];pages.push(page);}
   for(const line of wrapped){if(page.length>=52){page=[];pages.push(page);}page.push(line);}
  }
+ return renderFontPdf(encode=>pages.map((page,i)=>'BT /F1 9 Tf 42 796 Td 14 TL\n'+page.map(line=>encode(line)+' Tj T*').join('\n')+'\nET\nBT /F1 8 Tf 42 35 Td '+encode('Confidential | Page '+(i+1)+' of '+pages.length)+' Tj ET'));
+}
+
+export function renderFontPdf(draw:(encode:(s:string)=>string)=>string[],landscape=false):string{
  const codes:number[]=[];const cids=new Map<number,number>();
  const encode=(s:string)=>{
   let out='';
@@ -41,7 +45,7 @@ export function renderUnicodePayslip(lines:readonly string[]):string{
   }
   return '<'+out+'>';
  };
- const contents=pages.map((page,i)=>'BT /F1 9 Tf 42 796 Td 14 TL\n'+page.map(line=>encode(line)+' Tj T*').join('\n')+'\nET\nBT /F1 8 Tf 42 35 Td '+encode('Confidential | Page '+(i+1)+' of '+pages.length)+' Tj ET');
+ const contents=draw(encode);
  const gidMap='0000'+codes.map(cp=>hex4(glyphMap[cp]![0])).join('')+'>';
  const widths=codes.map(cp=>glyphMap[cp]![1]).join(' ');
  const bf=codes.map((cp,i)=>'<'+hex4(i+1)+'> <'+hex4(cp)+'>');
@@ -59,9 +63,9 @@ export function renderUnicodePayslip(lines:readonly string[]):string{
  const kids:string[]=[];
  for(const content of contents){
   const id=objects.length+1;kids.push(id+' 0 R');
-  objects.push('<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Resources << /Font << /F1 3 0 R >> >> /Contents '+(id+1)+' 0 R >>',stream(content));
+  objects.push('<< /Type /Page /Parent 2 0 R /MediaBox [0 0 '+(landscape?'842 595':'595 842')+'] /Resources << /Font << /F1 3 0 R >> >> /Contents '+(id+1)+' 0 R >>',stream(content));
  }
- objects[1]='<< /Type /Pages /Count '+pages.length+' /Kids ['+kids.join(' ')+'] >>';
+ objects[1]='<< /Type /Pages /Count '+contents.length+' /Kids ['+kids.join(' ')+'] >>';
  let out='%PDF-1.4\n';const offsets:number[]=[0];
  objects.forEach((obj,i)=>{offsets.push(out.length);out+=(i+1)+' 0 obj\n'+obj+'\nendobj\n';});
  const xref=out.length;

@@ -6,6 +6,7 @@ import { validRange, type TableFilter, type Facet, type RowFields } from '@/data
 import { useTheme } from '@/design/theme';
 import { useI18n } from '@/i18n';
 import { Button } from './Button';
+import { DeskSelect, type Choice } from './DeskChoices';
 import { EmployeeChoice } from './EmployeeFields';
 import { Icon } from './Icon';
 import { RangeCalendar } from './RangeCalendar';
@@ -37,6 +38,9 @@ export function TableFilters({
   placeholder,
   period,
   personal = false,
+  dateOnly = false,
+  rangeError,
+  selectors,
   today,
 }: {
   value: TableFilter;
@@ -47,6 +51,9 @@ export function TableFilters({
   placeholder: string;
   period?: { start: DateKey; single?: boolean; reset?: () => void; jump: (date: DateKey) => void };
   personal?: boolean;
+  dateOnly?: boolean;
+  rangeError?: (value: TableFilter) => string | undefined;
+  selectors?: Partial<Record<Facet, { label: string; options: readonly Choice[] }>>;
   today: DateKey;
 }) {
   const i = useI18n();
@@ -55,7 +62,9 @@ export function TableFilters({
   const [calendar, setCalendar] = useState(false);
   const [day, setDay] = useState('');
   const n = Object.keys(value).length;
-  const valid = draft && validRange(draft) && (!period || !day || (isDateKey(day) && (period.single || day <= today)));
+  const message = draft && validRange(draft) ? rangeError?.(draft) : undefined;
+  const valid =
+    draft && validRange(draft) && !message && (!period || !day || (isDateKey(day) && (period.single || day <= today)));
   const close = () => {
     setDraft(undefined);
     setCalendar(false);
@@ -73,9 +82,11 @@ export function TableFilters({
   };
   return (
     <View style={{ flexDirection: 'row', gap: 8, alignItems: 'center' }}>
-      <View style={{ flex: 1, minWidth: 0 }}>
-        <DeskSearch value={search} onChange={setSearch} placeholder={placeholder} />
-      </View>
+      {!dateOnly && (
+        <View style={{ flex: 1, minWidth: 0 }}>
+          <DeskSearch value={search} onChange={setSearch} placeholder={placeholder} />
+        </View>
+      )}
       <Touchable
         accessibilityLabel={i.t('list.filters')}
         accessibilityRole="button"
@@ -100,7 +111,7 @@ export function TableFilters({
       </Touchable>
       {draft && (
         <RecordPanel title={i.t('list.filters')} close={close}>
-          {!personal && (
+          {!personal && !dateOnly && (
             <>
               <DeskField
                 label={i.t('field.name')}
@@ -148,13 +159,15 @@ export function TableFilters({
             </View>
             {!valid && (
               <Text variant="footnote" color="danger">
-                {i.t('filters.invalid')}
+                {message ?? i.t('filters.invalid')}
               </Text>
             )}
             {calendar && (
               <RangeCalendar
                 minDate="1900-01-01"
-                initialMonth={period?.start ?? today}
+                initialMonth={
+                  date && isDateKey(date) && date >= '1900-01-01' && date <= '9998-12-31' ? date : (period?.start ?? today)
+                }
                 value={{
                   start: !period && date && isDateKey(date) ? date : undefined,
                   end: draft.to && isDateKey(draft.to) ? draft.to : undefined,
@@ -173,6 +186,17 @@ export function TableFilters({
           </View>
           <View style={{ gap: 4 }}>
             {(Object.keys(labels) as Facet[]).map((key) => {
+              const select = selectors?.[key];
+              if (select)
+                return (
+                  <DeskSelect
+                    key={key}
+                    label={select.label}
+                    value={draft[key] ?? ''}
+                    options={[{ id: '', label: i.t('list.all') }, ...select.options]}
+                    onChange={(v) => setDraft({ ...draft, [key]: v })}
+                  />
+                );
               const values = Array.from(new Set(rows.map((r) => r[key]).filter((s): s is string => !!s))).sort((a, b) =>
                 a.localeCompare(b),
               );

@@ -1,7 +1,8 @@
+import { WorkspaceSearch } from './WorkspaceSearch';
 import { colors } from '@/data/organization';
 import { hasTeamTab } from '@/data/workforce';
 import { router, usePathname, type Href } from 'expo-router';
-import { Image, ScrollView, StyleSheet, View } from 'react-native';
+import { Image, ScrollView, StyleSheet, View, Platform, useWindowDimensions } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { useNotifications, useSession } from '@/data/queries';
@@ -27,6 +28,9 @@ export function Sidebar() {
   const { windowClass } = useResponsive();
   const insets = useSafeAreaInsets();
   const pathname = usePathname();
+  const { height } = useWindowDimensions();
+  const short = Platform.OS === 'web' && height < 900;
+  const dense = Platform.OS === 'web' && height < 1150;
   const compact = windowClass === 'medium';
   const rail = usePreference('sidebar') === 'rail' || compact;
   const demo = usePreference('backend') === 'demo';
@@ -42,6 +46,9 @@ export function Sidebar() {
     { path: '/schedule', label: 'tabs.schedule', icon: 'schedule' },
   ];
   if (hasTeamTab(session?.role)) main.splice(1, 0, { path: '/my-team', label: 'desk.team', icon: 'team' });
+  if (hasTeamTab(session?.role)) main.push({ path: '/more/planner', label: 'desk.planner', icon: 'calendarCheck' });
+  if (session?.role === 'hr' || session?.role === 'owner')
+    main.push({ path: '/more/people-ops', label: 'desk.hr', icon: 'people' });
   const time: Link[] = [
     { path: '/clock', label: 'tabs.clock', icon: 'clock' },
     { path: '/more/timesheets', label: 'module.timesheets', icon: 'timesheets' },
@@ -52,9 +59,20 @@ export function Sidebar() {
   review.push({ path: '/more/payroll-audits', label: 'desk.audits', icon: 'calendarCheck' });
   if (session?.modules.includes('payroll')) review.push({ path: '/more/payroll', label: 'module.payroll', icon: 'payroll' });
 
+  // Reserve room for the brand, search, account and section labels. Keep
+  // navigation scrollable for zoom, larger fonts and translated labels.
+  const links = main.length + time.length + review.length + (session?.capabilities.manageSettings ? 3 : 2);
+  const itemHeight = dense ? Math.max(32, Math.min(44, Math.floor((height - (short ? 282 : 355)) / links))) : 44;
+
   const secondary =
     pathname.startsWith('/more') &&
-    !['/more/organization', '/more/notifications', ...time.map((l) => l.path), ...review.map((l) => l.path)].includes(pathname);
+    ![
+      '/more/organization',
+      '/more/notifications',
+      ...main.map((l) => l.path),
+      ...time.map((l) => l.path),
+      ...review.map((l) => l.path),
+    ].includes(pathname);
   const renderItem = (l: Link) => {
     const selected =
       l.path === pathname || (l.path === '/my-team' && pathname.startsWith('/my-team/')) || (l.path === '/more' && secondary);
@@ -68,7 +86,12 @@ export function Sidebar() {
         accessibilityRole="link"
         accessibilityState={{ selected }}
         accessibilityLabel={l.count ? label + ', ' + l.count : label}
-        style={[styles.item, rail && styles.rail, selected && styles.selected]}
+        style={[
+          styles.item,
+          dense && { minHeight: itemHeight, paddingVertical: 5 },
+          rail && styles.rail,
+          selected && styles.selected,
+        ]}
       >
         <Icon name={l.icon} size={20} color={selected ? '#90EFDB' : color} weight={selected ? 'semibold' : 'regular'} />
         {!rail && (
@@ -87,13 +110,17 @@ export function Sidebar() {
     );
   };
   const section = (title: MessageKey, items: Link[]) => (
-    <View style={{ gap: 3 }}>
-      {!rail ? (
-        <Text variant="caption" weight="700" style={styles.section}>
+    <View style={{ gap: dense ? 0 : 3 }}>
+      {!rail && !(short && height < 760) ? (
+        <Text
+          variant="caption"
+          weight="700"
+          style={[styles.section, dense && { paddingTop: short ? 2 : 6, paddingBottom: short ? 2 : 5 }]}
+        >
           {t(title).toUpperCase()}
         </Text>
       ) : (
-        <View style={styles.rule} />
+        <View style={[styles.rule, short && { marginBottom: 3 }]} />
       )}
       {items.map(renderItem)}
     </View>
@@ -101,9 +128,18 @@ export function Sidebar() {
   return (
     <View
       role="navigation"
-      style={[styles.root, { backgroundColor: colors[identity?.color ?? 'navy'], width: rail ? 76 : 236, paddingTop: insets.top + 14, paddingBottom: insets.bottom + 12 }]}
+      style={[
+        styles.root,
+        {
+          backgroundColor: colors[identity?.color ?? 'navy'],
+          width: rail ? 76 : 236,
+          gap: short ? 5 : dense ? 9 : 12,
+          paddingTop: insets.top + (short ? 5 : 14),
+          paddingBottom: insets.bottom + (short ? 5 : 12),
+        },
+      ]}
     >
-      <View style={[styles.brand, rail && styles.rail]}>
+      <View style={[styles.brand, short && { minHeight: 42 }, rail && styles.rail]}>
         {(!rail || compact) && (
           <View style={styles.mark}>
             <Image
@@ -135,12 +171,32 @@ export function Sidebar() {
           </Touchable>
         )}
       </View>
-      <ScrollView style={{ flex: 1 }} contentContainerStyle={{ paddingHorizontal: 12, paddingBottom: 16, gap: 14 }}>
+      {session && (
+        <WorkspaceSearch
+          key={session.organization.id + '|' + session.user.id + '|' + session.role}
+          session={session}
+          rail={rail}
+          pages={[
+            ...main,
+            ...time,
+            ...review,
+            ...(session.capabilities.manageSettings
+              ? [{ path: '/more/organization', label: 'org.title' as const, icon: 'settings' as const }]
+              : []),
+            { path: '/more/notifications', label: 'notify.title', icon: 'bell' },
+            { path: '/more', label: 'tabs.more', icon: 'more' },
+          ]}
+        />
+      )}
+      <ScrollView
+        style={{ flex: 1 }}
+        contentContainerStyle={{ paddingHorizontal: 12, paddingBottom: dense ? 3 : 16, gap: short ? 4 : dense ? 8 : 14 }}
+      >
         {section('desk.workspace', main)}
         {section('desk.time', time)}
         {section('desk.review', review)}
       </ScrollView>
-      <View style={{ paddingHorizontal: 12, gap: 3 }}>
+      <View style={{ paddingHorizontal: 12, gap: dense ? 0 : 3 }}>
         {session?.capabilities.manageSettings && renderItem({ path: '/more/organization', label: 'org.title', icon: 'settings' })}
         {renderItem({ path: '/more/notifications', label: 'notify.title', icon: 'bell', count: unread })}
         {renderItem({ path: '/more', label: 'tabs.more', icon: 'more' })}
@@ -150,7 +206,7 @@ export function Sidebar() {
           onPress={() => router.navigate('/more/settings' as Href)}
           feedback="highlight"
           accessibilityLabel={session.user.name + ', ' + t('more.preferences')}
-          style={[styles.user, rail && styles.rail]}
+          style={[styles.user, short && { paddingTop: 5, paddingBottom: 1 }, rail && styles.rail]}
         >
           <Avatar initials={session.user.initials} hue={session.user.hue} size={34} />
           {!rail && (

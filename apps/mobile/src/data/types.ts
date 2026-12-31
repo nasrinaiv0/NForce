@@ -1,3 +1,10 @@
+import type {SalesApi} from './salesOps';
+import type {PerformanceApi} from './performance';
+import type { Activity, HoursApi, HourRoster, TagHistory } from './hourLedger';
+import type { PersonalLayoutApi } from './savedViews';
+import type { DirectoryBatch } from './directoryBatch';
+import type { Structure, StructureChange } from './structure';
+import type { RoleCatalog, ProfileChange, ExportArea, ExportFormat } from './roleProfiles';
 import type { Identity, OrgChange, OrgSettings } from './organization';
 import type { AuditWorkspace } from './auditWorkspace';
 import type { WorkforceApi } from './workforce';
@@ -134,6 +141,9 @@ export interface Shift {
   readonly night: boolean;
   readonly holiday?: { readonly kind: HolidayKind; readonly name: string };
   readonly teammates: readonly Person[];
+  /** Scheduled meal length and the portion excluded from paid hours. */
+  readonly breakMinutes?: number;
+  readonly unpaidMinutes?: number;
 }
 
 /** One person-day in a roster. */
@@ -148,7 +158,7 @@ export interface RosterRow {
   readonly role: RoleTemplate;
   readonly teamName?: string;
   readonly isMe: boolean;
-  readonly days: readonly { readonly date: DateKey; readonly cell: RosterCell }[];
+  readonly days: readonly { readonly date: DateKey; readonly cell: RosterCell; readonly paidLunch?: boolean }[];
   /** Scheduled paid minutes in the range (shift length minus the unpaid break). */
   readonly minutes: number;
 }
@@ -440,17 +450,28 @@ export interface NotificationItem {
   readonly href?: string;
 }
 
-export type ClockReceipt = { type:AttendanceEventType; key:string; manual?:boolean };
+export type ClockIntent = ({ type: AttendanceEventType } | { type: 'activity'; activity: Activity; policyVersion?: number }) & { key:string; clockInId?:string };
+export type ClockReceipt = ClockIntent & {manual?:boolean; queue?:ClockIntent[]};
+export type ClockPolicy = Pick<TagHistory,'version'|'rule'>;
 export type ClockResolution = 'recorded'|'pending'|'returned'|'cancelled'|'discarded';
 
-export interface NForceApi extends WorkforceApi, AuditWorkspace {
+export interface NForceApi extends WorkforceApi, AuditWorkspace, PersonalLayoutApi, HoursApi, PerformanceApi, SalesApi {
+  hourRoster():Promise<HourRoster>;
   session(): Promise<SessionInfo>;
+  findReports(query:string):Promise<import('./reportLookup').LookupReport[]>;
+  directoryBatch(version:number,input:DirectoryBatch):Promise<number>;
+  companyStructure():Promise<Structure>;
+  updateStructure(version:number,change:StructureChange):Promise<Structure>;
+  roleCatalog():Promise<RoleCatalog>;
+  updateRoles(version:number,change:ProfileChange):Promise<RoleCatalog>;
+  authorizeExport(area:ExportArea,format:ExportFormat,count:number):Promise<void>;
   organizationSettings(): Promise<OrgSettings>;
   updateOrganization(version: number, change: OrgChange): Promise<OrgSettings>;
   attendance(): Promise<AttendanceSnapshot>;
   pendingClock(): Promise<ClockReceipt|null>;
   resolveClock(key:string, mode:'send'|'discard'):Promise<ClockResolution>;
-  clock(type: AttendanceEventType, idempotencyKey: string): Promise<AttendanceSnapshot>;
+  appendClock(tail:string, action:ClockIntent, policy?:ClockPolicy):Promise<void>;
+  clock(type: AttendanceEventType, idempotencyKey: string, clockInId?:string): Promise<AttendanceSnapshot>;
   shifts(from: DateKey, to: DateKey): Promise<Shift[]>;
   /** Schedules of everyone the viewer may see (themselves first), one cell per day. */
   teamSchedule(from: DateKey, to: DateKey): Promise<RosterRow[]>;
@@ -465,7 +486,10 @@ export interface NForceApi extends WorkforceApi, AuditWorkspace {
   requestClockOut(input:{date:DateKey;requestedAt:string;note:string}):Promise<void>;
   requestTimeOff(input: TimeOffInput): Promise<MyRequest>;
   requestOvertime(input: OvertimeInput): Promise<MyRequest>;
-  approverPreview(): Promise<readonly ApprovalStepView[]>;
+  approvalRouting():Promise<import('./approvalRouting').Routing>;
+  saveApprovalRouting(input:import('./approvalRouting').Routing):Promise<import('./approvalRouting').Routing>;
+  decideBatch(entries:readonly import('./approvalRouting').ReviewEntry[],decision:'approve'|'return',reason?:string):Promise<void>;
+  approverPreview(kind?:RequestKind): Promise<readonly ApprovalStepView[]>;
   approvals(): Promise<ApprovalItem[]>;
   decide(id: string, decision: 'approve' | 'return', reason?: string): Promise<void>;
   timesheet(params?: { userId?: UserId; periodStart?: DateKey }): Promise<TimesheetView>;

@@ -47,7 +47,7 @@ export function ReportTasks({ report, roster }: { report: TeamReport; roster: Te
           onPress={() => router.push({ pathname: '/new-task', params: { assignee: report.userId } })}
         />
       </View>
-      <GridTable
+      <GridTable tools={{id:'report-tasks',area:'work'}}
         caption={i.t('work.assigned')}
         rows={tasks.data}
         rowKey={(t) => t.id}

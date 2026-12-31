@@ -1,3 +1,4 @@
+import { TableTools,type ToolsConfig } from './TableTools';
 import type { SortSpec } from '@nforce/core';
 import type { ReactNode } from 'react';
 import { StyleSheet, View } from 'react-native';
@@ -22,15 +23,7 @@ export interface Column<T, K extends string> {
  * Desktop data table with sortable, keyboard/screen-reader accessible column
  * headers. Clicking the active header flips the direction.
  */
-export function DataTable<T, K extends string>({
-  columns,
-  rows,
-  rowKey,
-  sort,
-  onSort,
-  onRowPress,
-  rowLabel,
-}: {
+type Props<T, K extends string>={
   columns: readonly Column<T, K>[];
   rows: readonly T[];
   rowKey: (row: T) => string;
@@ -38,7 +31,22 @@ export function DataTable<T, K extends string>({
   onSort: (s: SortSpec<K>) => void;
   onRowPress?: (row: T) => void;
   rowLabel?: (row: T) => string;
-}) {
+  tools?:ToolsConfig;
+};
+export function DataTable<T, K extends string>(props:Props<T, K>){
+ return props.tools?<TableTools tools={props.tools} columns={props.columns} count={props.rows.length}>
+  {columns=><BaseTable {...props} columns={columns}/>}
+  </TableTools>:<BaseTable {...props}/>;
+}
+function BaseTable<T, K extends string>({
+  columns,
+  rows,
+  rowKey,
+  sort,
+  onSort,
+  onRowPress,
+  rowLabel,
+}: Props<T, K>) {
   const t = useTheme();
   return (
     <View style={{ backgroundColor: t.colors.surface, borderRadius: t.shape.card, overflow: 'hidden' }} accessibilityRole="list">
@@ -54,7 +62,7 @@ export function DataTable<T, K extends string>({
             </View>
           );
           return (
-            <View key={c.key} style={[styles.cell, { flex: c.flex }]}>
+            <View role="cell" key={c.key} style={[styles.cell, { flex: c.flex }]}>
               {c.sortKey === undefined ? (
                 content
               ) : (
@@ -77,9 +85,9 @@ export function DataTable<T, K extends string>({
       </View>
       {rows.map((row, i) => {
         const body = (
-          <View style={[styles.row, i < rows.length - 1 && { borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: t.colors.separator }]}>
+          <View role="row" style={[styles.row, i < rows.length - 1 && { borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: t.colors.separator }]}>
             {columns.map((c) => (
-              <View key={c.key} style={[styles.cell, { flex: c.flex }, c.align === 'right' && styles.right]}>
+              <View role="cell" key={c.key} style={[styles.cell, { flex: c.flex }, c.align === 'right' && styles.right]}>
                 {c.render(row)}
               </View>
             ))}

@@ -1,3 +1,4 @@
+import { ApproverChain } from '@/components/ApproverChain';
 import { isDateKey, localDateKey, type DateKey } from '@nforce/core';
 import { keepPreviousData, useQuery } from '@tanstack/react-query';
 import { router, useLocalSearchParams } from 'expo-router';
@@ -11,7 +12,7 @@ import { RangeCalendar, type DateRange } from '@/components/RangeCalendar';
 import { Screen } from '@/components/Screen';
 import { Card } from '@/components/Surface';
 import { Text } from '@/components/Text';
-import { api, errorMessage, keys, useLeaveTypes, useRequestTimeOff, useSession } from '@/data/queries';
+import { api, errorMessage, keys, useApproverPreview, useLeaveTypes, useRequestTimeOff, useSession } from '@/data/queries';
 import type { TimeOffInput } from '@/data/types';
 import { haptics } from '@/design/haptics';
 import { useTheme } from '@/design/theme';
@@ -34,6 +35,7 @@ export default function RequestTimeOff() {
   const [range, setRange] = useState<DateRange>(initialStart !== undefined ? { start: initialStart } : {});
   const [halfDay, setHalfDay] = useState<'am'|'pm'>();
   const [note, setNote] = useState('');
+  const chain = useApproverPreview(kind);
   const submit = useRequestTimeOff();
 
   const end = range.end ?? range.start;
@@ -153,6 +155,12 @@ export default function RequestTimeOff() {
         </Card>
       )}
 
+      {chain.data && !chain.isError && (
+        <Card style={{ gap: t.space.sm }}>
+          <Text variant="footnote" color="textSecondary" weight="600">{i18n.t('approvals.routeTo')}</Text>
+          <ApproverChain steps={chain.data} i18n={i18n} />
+        </Card>
+      )}
       {submit.isError && (
         <Text variant="footnote" color="danger" accessibilityRole="alert">
           {errorMessage(submit.error, i18n.t('common.errorBody'))}

@@ -112,7 +112,9 @@ export const useAttendance = () => useQuery({ queryKey: keys.attendance(), query
 export const useTasks = () => useQuery({ queryKey: keys.tasks(), queryFn: () => api.tasks(), refetchInterval: 60000 });
 export const useBalances = () => useQuery({ queryKey: keys.balances(), queryFn: () => api.balances(), refetchInterval: 60000 });
 export const useMyRequests = () => useQuery({ queryKey: keys.requests(), queryFn: () => api.myRequests(), refetchInterval: 60000 });
-export const useApproverPreview = () => useQuery({ queryKey: keys.approverPreview(), queryFn: () => api.approverPreview(), staleTime: Infinity, retry: false });
+export const useApproverPreview = (kind:import('./types').RequestKind='leave') => useQuery({
+  queryKey: [...keys.approverPreview(),kind],queryFn:()=>api.approverPreview(kind),staleTime:0,refetchInterval:30000,retry:false,
+});
 export const useTimesheet = (userId?: UserId, periodStart?: DateKey, enabled = true) =>
   useQuery({
     enabled, queryKey: keys.timesheet(userId, periodStart),
@@ -128,13 +130,23 @@ export const useEmployeeUnits = (enabled: boolean) =>
   useQuery({ queryKey: [...keys.all, 'employee-units'], queryFn: () => api.employeeUnits(), enabled });
 export const usePayroll = (start?: DateKey) => useQuery({ queryKey: keys.payroll(start), queryFn: () => api.payroll(start) });
 export const useAdmin = () => useQuery({ queryKey: keys.admin(), queryFn: () => api.admin() });
-export const useDealActivity = (id?: string) => useQuery({
-  queryKey: [...keys.deals(),id], queryFn: () => api.dealActivity(id ?? ''), enabled: !!id, staleTime: 0,
-});
+function useDealKey(){
+  const {data}=useSession();
+  return [...keys.deals(),data?.organization.id,data?.user.id,data?.role] as const;
+}
+export const useDealActivity = (id?: string) => {
+  const viewer=useDealKey();
+  return useQuery({
+    queryKey: [...viewer,'activity',id], queryFn: () => api.dealActivity(id ?? ''), enabled: !!id, staleTime: 0, gcTime:0, retry:false, refetchInterval:30000,
+  });
+};
 export const useSaveDeal = () => usePeopleMutation((input: Parameters<NForceApi['saveDeal']>[0]) => api.saveDeal(input));
 export const useSaveLeavePolicy = () => usePeopleMutation((input: Parameters<NForceApi['saveLeavePolicy']>[0]) => api.saveLeavePolicy(input));
 export const useSaveHoliday = () => usePeopleMutation((args: Parameters<NForceApi['saveHoliday']>) => api.saveHoliday(...args));
-export const useDeals = () => useQuery({ queryKey: keys.deals(), queryFn: () => api.deals() });
+export const useDeals = () => {
+  const viewer=useDealKey();
+  return useQuery({queryKey:viewer,queryFn:()=>api.deals(),staleTime:0,gcTime:0,retry:false,refetchInterval:30000});
+};
 export const useNotifications = () => useQuery({ queryKey: keys.notifications(), queryFn: () => api.notifications(), refetchInterval: 60_000 });
 
 export function useLockPayroll() {
@@ -205,9 +217,9 @@ export function useClock() {
   const qc = useQueryClient();
   return useMutation({
     networkMode: 'always', gcTime: 0,
-    mutationFn: async ({ type, key }: { type: AttendanceEventType; key: string }) => {
+    mutationFn: async ({ type, key, clockInId }: { type: AttendanceEventType; key: string;clockInId?:string }) => {
       const backend = currentApi();
-      return { backend, snapshot: await backend.clock(type, key) };
+      return { backend, snapshot: await backend.clock(type, key,clockInId) };
     },
     onSettled: () => {
       void qc.invalidateQueries({ queryKey: [...keys.all, 'pending-clock'] });
@@ -216,7 +228,7 @@ export function useClock() {
     onSuccess: ({ backend, snapshot }) => {
       if (backend !== currentApi()) return;
       qc.setQueryData<AttendanceSnapshot>(keys.attendance(), snapshot);
-      void qc.invalidateQueries({queryKey:[...keys.all,"weekly-time"]});
+      for (const key of ['weekly-time','working-hours','clock-activities'])void qc.invalidateQueries({queryKey:[...keys.all,key]});
       void qc.invalidateQueries({ queryKey: keys.timesheets() });
     },
   });
@@ -274,7 +286,7 @@ export function useDecide() {
   return useMutation({
     mutationFn: ({ id, decision, reason }: { id: string; decision: 'approve' | 'return'; reason?: string }) =>
       api.decide(id, decision, reason),
-    onSettled: () => Promise.all(['approvals','tasks','team','timesheet','balances','weekly-time','my-team','notifications','roster','shifts','my-requests','payroll'].map(
+    onSettled: () => Promise.all(['approvals','tasks','team','timesheet','balances','weekly-time','my-team','notifications','roster','shifts','my-requests','payroll','working-hours','clock-activities','attendance','rosterPlanner'].map(
       key => qc.invalidateQueries({queryKey:[...keys.all,key]}))),
   });
 }

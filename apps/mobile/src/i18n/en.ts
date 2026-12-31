@@ -5,6 +5,10 @@
  */
 export const en = {
   // common
+  'desk.planner': 'Workforce planner',
+  'desk.security': 'Security',
+  'desk.hr': 'People operations',
+  'desk.hrPersonal': 'My HR records',
   'desk.people': "Employee",
   'desk.review': "Review",
   'desk.inbox': "For review",

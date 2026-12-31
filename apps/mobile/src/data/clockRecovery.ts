@@ -1,5 +1,6 @@
+import { appendClockIntent, restoredClock } from './clockSequence';
 import { nativeSessionStorage } from './nativeSessionStorage';
-import { ApiError, type ClockReceipt, type ClockResolution } from './types';
+import { ApiError, type ClockReceipt, type ClockResolution, type ClockIntent, type ClockPolicy } from './types';
 
 // Web workspaces keep sensitive state only for the lifetime of the current page.
 const memory = new Map<string, string>();
@@ -14,7 +15,7 @@ const storage = nativeSessionStorage ?? {
 };
 const busy = new Set<string>();
 
-/** One unresolved intent per account. Local state is not an attendance record. */
+/** One interrupted shift per account. Local state is not an attendance record. */
 export function clockRecovery(org: string, user: string) {
   const id = 'clock.' + org + '.' + user;
   const exclusive = async <T>(work: () => Promise<T>) => {
@@ -29,14 +30,19 @@ export function clockRecovery(org: string, user: string) {
   const pending = async (): Promise<ClockReceipt | null> => {
     const raw = await storage.getItem(id);
     if (raw === null) return null;
-    const r: ClockReceipt = JSON.parse(raw);
-    if (!r || typeof r.key !== 'string' || !['clock_in', 'clock_out', 'break_start', 'break_end'].includes(r.type))
+    try {
+      return restoredClock(JSON.parse(raw));
+    } catch {
       throw new ApiError('invalid', 'Cannot read the interrupted clock action.');
-    // Drop any device timestamp stored by a previous version.
-    return { type: r.type, key: r.key, ...(r.manual ? { manual: true } : {}) };
+    }
   };
   return {
     pending,
+    append: (tail: string, next: ClockIntent, policy?: ClockPolicy) =>
+      exclusive(async () => {
+        const updated = appendClockIntent(await pending(), tail, next, policy);
+        await storage.setItem(id, JSON.stringify(updated));
+      }),
     send: <T>(receipt: ClockReceipt, write: () => Promise<void>, reload: () => Promise<T>) =>
       exclusive(async () => {
         if (await pending()) throw new ApiError('pending', 'Resolve the previous clock action first.');

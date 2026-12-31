@@ -1,3 +1,4 @@
+import {useScheduledShifts as useShifts} from '@/data/rosterPlannerQueries';
 import { OrganizationTime } from '@/components/OrganizationTime';
 import { isLive } from '@/state/backend';
 import {
@@ -15,7 +16,7 @@ import { router, type Href } from 'expo-router';
 import type { ReactNode } from 'react';
 import { StyleSheet, View } from 'react-native';
 
-import { useAttendance, useBalances, useExecutiveReport, useSetTaskDone, useShifts, useTasks, useTeamPulse } from '@/data/queries';
+import { useAttendance, useBalances, useExecutiveReport, useSetTaskDone, useTasks, useTeamPulse } from '@/data/queries';
 import type { SessionInfo } from '@/data/types';
 import { useTheme } from '@/design/theme';
 import { useNow } from '@/hooks/useNow';

@@ -1,6 +1,10 @@
 import type { Messages } from './en';
 
 export const fil: Messages = {
+  'desk.planner': 'Pagpaplano ng mga shift',
+  'desk.security': 'Seguridad',
+  'desk.hr': 'Pamamahala ng kawani',
+  'desk.hrPersonal': 'Aking mga tala sa HR',
   'desk.people': "Empleyado",
   'desk.review': "Suriin",
   'desk.inbox': "Para suriin",

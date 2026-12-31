@@ -1,69 +1,80 @@
-import AsyncStorage from '@react-native-async-storage/async-storage';
-import type { Condition, MatchMode, SortSpec } from '@nforce/core';
-import { z } from 'zod';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useState } from 'react';
+import { api, currentApi, keys } from '@/data/queries';
+import { blankPage, emptyView, pageSave, type ListView, type PagePreferences, type PreferenceSet } from '@/data/savedViews';
+import { useViewerKey } from '@/data/workforceQueries';
+import type { TableFilter } from '@/data/tableFilters';
 
-import { createStore, useStore } from './store';
-
-/**
- * Each list remembers how its owner last sorted and filtered it (per device).
- * Stored separately from preferences and validated on load: a corrupt or
- * outdated entry is dropped, never crashes a screen.
- */
-export interface ListView {
-  readonly sort?: SortSpec;
-  readonly conditions: readonly Condition[];
-  readonly match: MatchMode;
-  /** Selected quick filter, when the list has one. */
-  readonly quick?: string;
-}
-
-const OPERATOR = z.enum([
-  'contains', 'not_contains', 'is', 'is_not', 'starts_with', 'any_of', 'none_of', 'eq', 'neq', 'gt', 'gte', 'lt', 'lte',
-  'between', 'on', 'before', 'after', 'on_or_before', 'on_or_after', 'is_true', 'is_false', 'is_empty', 'not_empty',
-]);
-const ViewSchema = z.object({
-  sort: z.object({ key: z.string().max(64), direction: z.enum(['asc', 'desc']) }).optional(),
-  conditions: z
-    .array(
-      z.object({
-        id: z.string().max(64),
-        field: z.string().max(64),
-        op: OPERATOR,
-        value: z.union([z.string().max(200), z.number(), z.array(z.string().max(100)).max(50)]).optional(),
-        value2: z.union([z.string().max(200), z.number()]).optional(),
-      }),
-    )
-    .max(20),
-  match: z.enum(['all', 'any']),
-  quick: z.string().max(64).optional(),
-});
-const STORAGE_KEY = 'nforce.listviews.v1';
-
-export const EMPTY_VIEW: ListView = { conditions: [], match: 'all' };
-
-const store = createStore<{ views: Readonly<Record<string, ListView>>; hydrated: boolean }>({ views: {}, hydrated: false });
-
-export async function hydrateListViews(): Promise<void> {
-  try {
-    const raw = await AsyncStorage.getItem(STORAGE_KEY);
-    const parsed = raw === null ? {} : (JSON.parse(raw) as Record<string, unknown>);
-    const views: Record<string, ListView> = {};
-    for (const [key, value] of Object.entries(parsed)) {
-      const v = ViewSchema.safeParse(value);
-      if (v.success) views[key] = v.data as ListView;
-    }
-    store.set({ views, hydrated: true });
-  } catch {
-    store.set({ hydrated: true });
-  }
-}
-
-export function saveListView(key: string, view: ListView): void {
-  const views = { ...store.get().views, [key]: view };
-  store.set({ views });
-  AsyncStorage.setItem(STORAGE_KEY, JSON.stringify(views)).catch(() => {
-    // Best effort: the view still applies for this session.
+export type { ListView };
+/** No filter text is put into shared device storage. A single private read primes all the tables. */
+export function usePageView(id: string) {
+  const viewer = useViewerKey();
+  const qc = useQueryClient(),
+    queryKey = [...keys.all, 'personal-views', ...viewer];
+  const preferences = useQuery({
+    queryKey,
+    queryFn: () => api.workspaceViews(),
+    retry: false,
+    enabled: !!viewer[2],
+    gcTime: 0,
+    staleTime: 60000,
   });
+  const [invalid, setInvalid] = useState(false);
+  const commit = useMutation({
+    scope: { id: [...queryKey, id].join('|') },
+    retry: false,
+    mutationFn: async (input: { value: PagePreferences; version: number; backend: ReturnType<typeof currentApi> }) => {
+      if (currentApi() !== input.backend || !qc.getQueryState(queryKey)) throw new Error('Workspace changed.');
+      return input.backend.saveView(id, input.version, input.value);
+    },
+    onError: () => {
+      void qc.invalidateQueries({ queryKey, exact: true });
+    },
+  });
+  const page = preferences.data?.pages[id]?.value ?? blankPage.value;
+  const save = (patch: Partial<PagePreferences>) => {
+    if (!viewer[2]) return;
+    const cached = qc.getQueryData<PreferenceSet>(queryKey) ?? preferences.data;
+    if (!cached) {
+      setInvalid(true);
+      return;
+    }
+    const prior = cached.pages[id] ?? blankPage;
+    try {
+      const entry = pageSave(prior, prior.version, { ...prior.value, ...patch });
+      void qc.cancelQueries({ queryKey, exact: true });
+      qc.setQueryData<PreferenceSet>(queryKey, { ...cached, pages: { ...cached.pages, [id]: entry } });
+      setInvalid(false);
+      commit.mutate({ version: prior.version, value: entry.value, backend: currentApi() });
+    } catch {
+      setInvalid(true);
+    }
+  };
+  const update = (patch: Partial<PagePreferences['active']>) =>
+    save({ active: { ...(qc.getQueryData<PreferenceSet>(queryKey)?.pages[id]?.value.active ?? page.active), ...patch } });
+  const list = (page.active.list ?? emptyView) as ListView;
+  return {
+    page,
+    list,
+    save,
+    update,
+    failed: invalid || commit.isError || preferences.isError,
+    ready: !!preferences.data,
+    pending: commit.isPending,
+    refresh: () => {
+      commit.reset();
+      setInvalid(false);
+      void preferences.refetch();
+    },
+    defaults: preferences.data?.defaults,
+  };
 }
-
-export const useListViewState = (key: string): ListView => useStore(store, (s) => s.views[key] ?? EMPTY_VIEW);
+export function useTableFilter(id: string): [TableFilter, (v: TableFilter) => void] {
+  const { page, update } = usePageView(id);
+  return [page.active.filters ?? {}, (filters) => update({ filters })];
+}
+export function useDashboard() {
+  const p = usePageView('home');
+  const { order, hidden } = p.page.active.dashboard ?? p.defaults ?? { order: [], hidden: [] };
+  return { ...p, order, hidden };
+}

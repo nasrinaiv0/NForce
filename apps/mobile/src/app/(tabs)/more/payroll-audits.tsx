@@ -1,5 +1,8 @@
+import {HoursTable,WorkingHoursBrowser} from '@/components/HoursTable';
+import {useCopy} from '@/i18n/copy';
+import { useTableFilter } from '@/state/listViews';
 import { TableFilters } from '@/components/TableFilters';
-import { includesRow, reportingFields, type TableFilter } from '@/data/tableFilters';
+import { includesRow, reportingFields } from '@/data/tableFilters';
 import { formatDuration, localDateKey, type DateKey, type SortSpec } from '@nforce/core';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useState } from 'react';
@@ -36,7 +39,7 @@ const status = (r: PayrollAuditRow, i: I18n) => {
   if (r.releaseStatus === 'released') return i.t('audit.released');
   return i.t(r.canRequestRelease ? 'audit.confirmed' : 'audit.unreleased');
 };
-type Scope = 'self' | 'team' | 'payroll';
+type Scope = 'self' | 'team' | 'payroll' | 'hours';
 
 export default function PayrollAudits() {
   const viewer = useViewerKey();
@@ -46,14 +49,19 @@ export default function PayrollAudits() {
 function AuditList() {
   const i = useI18n();
   const viewer = useViewerKey();
+  const client=useQueryClient();
   const session = useSession();
   const { width } = useResponsive();
   const compact = width < 980;
   const demo = usePreference('backend') === 'demo';
   const [scope, setScope] = useState<Scope>();
+  const l=useCopy();
+  const lead=['manager','supervisor'].includes(session.data?.role??'');
+  const showHours=!!session.data?.modules.includes('timesheets');
+  const hoursView=showHours&&(scope==='hours'||(!scope&&lead));
   const [search, setSearch] = useState('');
-  const [criteria, setCriteria] = useState<TableFilter>({});
-  const directory = useDirectory(scope !== 'self' && ['manager', 'supervisor', 'payroll'].includes(session.data?.role ?? ''));
+  const [criteria, setCriteria] = useTableFilter('payroll-audits');
+  const directory = useDirectory(!hoursView && scope !== 'self' && ['manager', 'supervisor', 'payroll'].includes(session.data?.role ?? ''));
   const lookup = reportingFields(directory.isError ? [] : (directory.data ?? []));
   const [sort, setSort] = useState<SortSpec>({ key: 'period', direction: 'desc' });
   const [selected, setSelected] = useState('');
@@ -61,33 +69,19 @@ function AuditList() {
   const query = useQuery({
     queryKey: [...keys.all, 'payroll-audits', ...viewer],
     queryFn: () => api.payrollAudits(),
-    enabled: !!viewer[2],
+    enabled: !!viewer[2]&&!hoursView,
     staleTime: 0,
     gcTime: 0,
     refetchInterval: 30000,
     retry: false,
   });
-  if (session.isError || query.isError)
-    return (
-      <Screen>
-        <ErrorState message={i.t('audit.recheck')} onRetry={() => void (session.isError ? session.refetch() : query.refetch())} />
-      </Screen>
-    );
-  if (!session.data || !query.data)
-    return (
-      <Screen>
-        <LoadingBlock rows={5} height={64} />
-      </Screen>
-    );
-  const role = session.data.role;
-  const primary: Scope =
-    query.data.some((r) => r.scope === 'payroll') || role === 'payroll'
-      ? 'payroll'
-      : query.data.some((r) => r.scope === 'team') || role === 'supervisor' || role === 'manager'
-        ? 'team'
-        : 'self';
-  const current = scope ?? primary;
-  const visible = query.data.filter((r) => r.scope === current);
+  if(session.isError)return <Screen><ErrorState onRetry={()=>void session.refetch()}/></Screen>;
+  if(!session.data)return <Screen><LoadingBlock/></Screen>;
+  const role=session.data.role;
+  const data=query.isError?[]:(query.data??[]);
+  const primary:Scope=role==='payroll'?'payroll':lead?'team':'self';
+  const current=hoursView?'hours':scope==='hours'?primary:scope??primary;
+  const visible = data.filter((r) => r.scope === current);
   const fields = (r: PayrollAuditRow) => ({
     ...(current === 'self' ? {} : lookup(r.userId)),
     name: r.name,
@@ -184,7 +178,10 @@ function AuditList() {
     },
   ];
   return (
-    <Screen onRefresh={() => query.refetch()}>
+    <Screen maxWidth={1520} contentStyle={!compact&&hoursView?{paddingTop:16,gap:16}:undefined} onRefresh={async()=>{
+      if(!hoursView)await query.refetch();
+      else await Promise.all(['working-hours','working-hours-people'].map(key=>client.invalidateQueries({queryKey:[...keys.all,key,...viewer]})));
+    }}>
       <View
         style={{
           flexDirection: compact ? 'column' : 'row',
@@ -193,7 +190,7 @@ function AuditList() {
           alignItems: compact ? 'stretch' : 'center',
         }}
       >
-        {primary === 'self' ? (
+        {primary === 'self' && !showHours ? (
           <Text variant="title2">{i.t('audit.personal')}</Text>
         ) : (
           <DeskTabs<Scope>
@@ -206,12 +203,13 @@ function AuditList() {
               setMessage('');
             }}
             options={[
-              { id: primary, label: i.t(primary === 'team' ? 'audit.team' : 'module.payroll') },
+              ...(showHours?[{ id: 'hours' as const,label:l('Working hours','Horas trabajadas','Oras ng trabaho') }]:[]),
+              ...(primary!=='self'?[{ id: primary, label: primary==='team'? l('Completed audits','Auditorías terminadas','Tapos na pagsusuri'):i.t('module.payroll') }]:[]),
               { id: 'self', label: i.t('audit.personal') },
             ]}
           />
         )}
-        <View style={compact ? undefined : { width: '50%', maxWidth: 468 }}>
+        {!hoursView&&<View style={compact ? undefined : { width: '42%', maxWidth: 468 }}>
           <TableFilters
             placeholder={i.t('audit.search')}
             search={search}
@@ -222,15 +220,16 @@ function AuditList() {
             onChange={setCriteria}
             personal={current === 'self'}
           />
-        </View>
+        </View>}
       </View>
-      {demo && (
+      {demo && !hoursView && (
         <Text variant="footnote" color="textSecondary">
           {i.t('audit.demo')}
         </Text>
       )}
+      {hoursView?<WorkingHoursBrowser session={session.data}/>:query.isError?<ErrorState message={i.t('audit.recheck')} onRetry={()=>void query.refetch()}/>:!query.data?<LoadingBlock/>:<>
       {message && <Notice>{message}</Notice>}
-      <GridTable
+      <GridTable tools={{id:'payroll-audits',area:'payroll'}}
         columns={columns}
         rows={rows}
         caption={i.t('desk.audits')}
@@ -257,6 +256,7 @@ function AuditList() {
           }}
         />
       )}
+      </>}
     </Screen>
   );
 }
@@ -296,7 +296,7 @@ function AuditDetails({
   const time = (s: string) =>
     i.date(localDateKey(new Date(s), zone), { month: 'short', day: 'numeric', year: 'numeric' }) + ' · ' + i.time(s, zone);
   return (
-    <RecordPanel title={r.name} subtitle={period(r, i)} close={close} busy={mut.isPending}>
+    <RecordPanel wide={!!r.completedAt} title={r.name} subtitle={period(r, i)} close={close} busy={mut.isPending}>
       <Facts
         rows={[
           [i.t('audit.version'), String(r.revision)],
@@ -307,6 +307,7 @@ function AuditDetails({
           ...(r.scope === 'payroll' ? ([[i.t('field.status'), status(r, i)]] as const) : []),
         ]}
       />
+      {r.completedAt&&<HoursTable name={r.name} query={{userId:r.userId,from:r.periodStart as DateKey,to:r.periodEnd as DateKey,revision:r.revision}}/>}
       {r.scope !== 'team' && r.amounts && (
         <Facts
           rows={[

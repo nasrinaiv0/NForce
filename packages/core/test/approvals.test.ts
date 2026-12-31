@@ -5,6 +5,7 @@ import {
   currentApprovers,
   decideApproval,
   managerChain,
+  rerouteApproval,
   type ApprovalState,
   type OrgMember,
 } from '../src';
@@ -26,6 +27,22 @@ const must = <T>(r: { ok: true; value: T } | { ok: false; error: unknown }): T =
 };
 
 describe('routing', () => {
+  it('keeps direct routing after the reporting line is rebuilt', () => {
+    const s = must(buildApprovalChain(u('staff'), dir, 'manager'));
+    expect(s.steps).toEqual([{approverId:u('mgr'),level:'manager',status:'pending'}]);
+    const next = new Map(dir);
+    next.set(u('sup'),{id:u('sup'),managerId:u('vp'),roles:['supervisor']});
+    expect(must(rerouteApproval(s,next)).steps).toEqual([{approverId:u('vp'),level:'manager',status:'pending'}]);
+  });
+  it('requires the current reviewer even for a manager or an owner override on sequential requests', () => {
+    const s = must(buildApprovalChain(u('staff'),dir,'sequential'));
+    expect(currentApprovers(s)).toEqual([u('sup')]);
+    expect(decideApproval(s,u('mgr'),'approve').ok).toBe(false);
+    expect(decideApproval(s,u('vp'),'return',{override:true,reason:'Review'}).ok).toBe(false);
+    const next=must(decideApproval(s,u('sup'),'approve'));
+    expect(currentApprovers(next)).toEqual([u('mgr')]);
+    expect(must(decideApproval(next,u('mgr'),'approve')).status).toBe('approved');
+  });
   it('routes staff requests to supervisor review then manager approval', () => {
     const s = must(buildApprovalChain(u('staff'), dir));
     expect(s.steps.map((x) => [x.level, x.approverId, x.status])).toEqual([

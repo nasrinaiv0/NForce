@@ -2,7 +2,7 @@ import {
   OrganizationId,
   ROLE_TEMPLATES,
   UserId,
-  addDays, instantFromZoned,
+  addDays, instantFromZoned, utcInstant,
   type ApprovalStatus,
   type ApprovalStep,
   type AttendanceEvent,
@@ -52,7 +52,7 @@ export interface DirectoryRow {
   rest_days: number[] | null;
 }
 export interface EventRow { id: string; user_id: string; type: AttendanceEventType; occurred_at: string; source: AttendanceSource; idempotency_key: string; note: string | null }
-export interface RequestRow { id: string; requester_id: string; kind: RequestKind; payload: RequestPayload; status: ApprovalStatus; created_at: string }
+export interface RequestRow { route_mode?: import('@nforce/core').ApprovalRoute; remind_hours?:number;escalate_hours?:number; id: string; requester_id: string; kind: RequestKind; payload: RequestPayload; status: ApprovalStatus; created_at: string }
 export interface StepRow { request_id: string; position: number; level: ApprovalStep['level']; approver_id: string; status: ApprovalStep['status']; decided_by: string | null; decided_at: string | null; reason: string | null }
 export interface SheetRow { user_id: string; period_start: string; status: TimesheetStatus; version: number }
 export interface BalanceRow { user_id: string; leave_type: string; available_days: number | string; entitled_days: number | string | null }
@@ -157,6 +157,7 @@ export function buildLiveData(rows: LiveRows, ctx: { readonly workspace: Workspa
     submittedAt: r.created_at,
     state: {
       requesterId: UserId(r.requester_id),
+      ...(r.route_mode ? {routing:r.route_mode}:{}),
       status: r.status,
       steps: (stepsBy.get(r.id) ?? [])
         .sort((a, b) => a.position - b.position)
@@ -229,7 +230,7 @@ export function buildLiveData(rows: LiveRows, ctx: { readonly workspace: Workspa
     organizationId,
     userId: UserId(e.user_id),
     type: e.type,
-    occurredAt: new Date(e.occurred_at).toISOString(),
+    occurredAt: utcInstant(e.occurred_at),
     source: e.source,
     ...(e.note !== null ? { note: e.note } : {}),
   }));
@@ -324,7 +325,7 @@ export async function fetchLiveRows(client: SupabaseClient, organizationId: stri
       return (subject === undefined ? query : query.eq('user_id', subject)).gte('occurred_at', eventsSince).order('occurred_at').order('id').range(a, b);
     }),
     !needs('requests') ? [] : paged<RequestRow>((a, b) => {
-      const query = client.from('approval_requests').select('id,requester_id,kind,payload,status,created_at').eq('organization_id', org);
+      const query = client.from('approval_requests').select('id,requester_id,kind,payload,status,created_at,route_mode,remind_hours,escalate_hours').eq('organization_id', org);
       return (subject === undefined ? query : query.eq('requester_id', subject)).gte('created_at', requestsSince).order('created_at').order('id').range(a, b);
     }),
     !needs('steps') ? [] : paged<StepRow>((a, b) => {

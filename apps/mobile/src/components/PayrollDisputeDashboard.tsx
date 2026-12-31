@@ -243,7 +243,7 @@ export function PayrollDisputeDashboard({ demo = false }: { demo?: boolean }) {
         </Text>
       )}
       {rows && rows.length > 0 && (
-        <GridTable
+        <GridTable tools={{id:'disputes',area:'payroll'}}
           rows={rows}
           rowKey={key}
           caption={c.title}
@@ -440,7 +440,7 @@ export function OwnDisputeStatus({
   return (
     <Card style={{ gap: t.space.sm }}>
       <Text variant="headline">{c.mine}</Text>
-      <GridTable
+      <GridTable tools={{id:'dispute-history',area:'payroll'}}
         rows={rows}
         rowKey={(r) => r.revision + ':' + r.itemIndex}
         columns={[

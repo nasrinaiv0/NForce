@@ -80,8 +80,8 @@ export function DealPanel({ deal, manage, close }: { deal: Deal | null; manage: 
         <View style={{ gap: 8 }}>
           <Text variant="headline">{t('crm.history')}</Text>
           {history.isError && <Notice error>{errorMessage(history.error, t('common.errorBody'))}</Notice>}
-          {history.data?.length === 0 && <Text>—</Text>}
-          {history.data?.map((a, i) => (
+          {!history.isError && history.data?.length === 0 && <Text>—</Text>}
+          {!history.isError && history.data?.map((a, i) => (
             <Text key={a.at + i} variant="footnote">
               {new Date(a.at).toLocaleString(tag)} · {t(`crm.${a.action}`)} · {t(`crm.stage.${a.stage}`)}
             </Text>

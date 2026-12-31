@@ -1,3 +1,15 @@
+import {demoSales} from './salesOpsDemo';
+import {demoPerformance} from './performanceDemo';
+import {matchReports} from './reportLookup';
+import {checkBatch,defaultRouting,readRouting,type RoutingRule} from './approvalRouting';
+import { createDemoHours } from './demoHours';
+import { correctSpans,subtractSpans,isPaid,type ShiftPlan,type HoursRule,type TimeSpan } from './hourLedger';
+import { publishedShift } from './publishedRoster';
+import { bounds } from './rosterPlanner';
+import {demoViews} from './savedViews';
+import { batchSchema } from './directoryBatch';
+import {changeStructure,emptyStructure,visibleStructure} from './structure';
+import { applyRoleChange, profileFor, profileRestrictions, roleCatalogSchema, salesAccess, validateExport, type RoleCatalog, type ProfileControl } from './roleProfiles';
 import { blocking, changeSchema, emptyBusiness, settingsSchema, validTarget, type Identity, type Rule } from './organization';
 import { hasTeamTab, requireWeek, type TeamReport } from './workforce';
 import { createDemoAudits } from './auditWorkspace';
@@ -68,7 +80,7 @@ import {
   type WorkSession,
 } from '@nforce/core';
 
-import { scheduleForSave, stageAssignment } from './personnel';
+import { privateDraft, withPrivateRecord, validRecord, scheduleForSave, stageAssignment } from './personnel';
 import {
   ApiError,
   type EmployeeUnits,
@@ -79,6 +91,7 @@ import {
   type AttendanceReport,
   type AuditEntry,
   type DirectoryEntry,
+  type EmployeeRecordPatch,
   type ExecutiveReport,
   type NotificationItem,
   type PayrollView,
@@ -275,6 +288,7 @@ const VIEW_PERMISSION: Readonly<Record<RequestKind, Permission>> = {
 };
 
 export interface RequestRecord {
+  readonly rule?:RoutingRule;
   readonly id: string;
   readonly kind: RequestKind;
   readonly payload: RequestPayload;
@@ -297,6 +311,7 @@ export function createMockApi(options: MockApiOptions): NForceApi {
   const ORG_NAME = ds?.organization.name ?? 'Northwind Logistics';
   let business = emptyBusiness(ORG_NAME);
   let restrictions: Rule[] = [];
+  let roles:RoleCatalog={version:0,profiles:[],assignments:[]};
   let settingsVersion = 0;
   const ZONE = ds?.organization.timeZone ?? TZ;
   const HOLIDAYS = { ...(ds?.holidays ?? DEMO_HOLIDAYS) };
@@ -306,6 +321,10 @@ export function createMockApi(options: MockApiOptions): NForceApi {
 
   /** Mutable copy: people can be added, edited and offboarded. */
   const allPeople: DirectoryPerson[] = [...(ds?.people ?? DIRECTORY)];
+  let structure=emptyStructure();
+  const invitedEmails=new Set<string>();
+  const privateChanges=new Map<UserId,EmployeeRecordPatch>();
+  if(!ds) structure.records=allPeople.map((p,index)=>({userId:p.id,nodeId:null,employeeId:'NF-'+(1000+index),values:{}}));
   let units: EmployeeUnits = {
     departments: Object.entries(DEPARTMENTS).filter(([id]) => id !== 'unassigned').map(([id, name]) => ({ id, name })),
     teams: [...new Map(allPeople.flatMap((p) => p.teamId && p.teamName
@@ -359,15 +378,22 @@ export function createMockApi(options: MockApiOptions): NForceApi {
   };
   const view = (p: DirectoryPerson): Person => ({ id: p.id, name: p.name, title: p.title, initials: p.initials, hue: p.hue });
   const actor = (): DirectoryPerson => person(ds !== undefined ? ds.actorId : PERSONA_USER[options.getPersona()]);
+  const limitsOf = (p: DirectoryPerson) => ds
+    ? (p.id===ds.actorId?options.viewerIdentity?.limits:undefined)
+    : profileFor(roles,p.id)?.blocked;
+  const checkControl = (key:ProfileControl) => {
+    if (limitsOf(actor())?.includes(key)) throw new ApiError('forbidden','Access restricted by your organization.');
+  };
   const salesFor = (p: DirectoryPerson) => ds
     ? (p.id === ds.actorId ? options.viewerIdentity?.sales : undefined)
-    : restrictions.find(r => r.scope === 'employee' && r.id === p.id)?.sales;
+    : salesAccess(profileFor(roles,p.id),restrictions.find(r => r.scope === 'employee' && r.id === p.id)?.sales);
   const subjectOf = (p: DirectoryPerson): Subject => ({
     userId: p.id,
     organizationId: ORG_ID,
     status: offboarded.has(p.id) ? 'ended' : 'active',
     roles: [p.role],
-    restricted: ds && p.id === ds.actorId ? options.viewerIdentity?.blocked ?? [] : blocking(restrictions, p.role, p.departmentId, p.id),
+    restricted: [...(ds && p.id === ds.actorId ? options.viewerIdentity?.blocked ?? [] : blocking(restrictions, p.role, p.departmentId, p.id)),
+      ...profileRestrictions(limitsOf(p) ?? [])],
     extraGrants: salesFor(p) === 'edit'
       ? [{ permission: 'crm.view', scope: 'organization' }, { permission: 'crm.manage', scope: 'organization' }]
       : salesFor(p) === 'view' ? [{ permission: 'crm.view', scope: 'organization' }] : [],
@@ -426,18 +452,40 @@ export function createMockApi(options: MockApiOptions): NForceApi {
     if (p.kind==='leave' && p.halfDay) halves.set(id+'|'+p.start,p.halfDay);
     else for (const date of dateRange(p.start,p.end)) onLeave.add(id+'|'+date);
   };
-  const isScheduled = (p: DirectoryPerson, d: DateKey) =>
-    p.scheduleAvailable !== false && !p.restDays.includes(isoWeekday(d)) && !onLeave.has(`${p.id}|${d}`) && HOLIDAYS[d]?.kind !== 'regular';
-  const shiftWindow = (p: DirectoryPerson, d: DateKey) => {
-    const endDate = p.shift.night === true ? addDays(d, 1) : d;
-    const start = at(d, p.shift.start[0], p.shift.start[1]);
-    const end = at(endDate, p.shift.end[0], p.shift.end[1]);
-    const half = halves.get(p.id+'|'+d);
-    if (!half) return {start,end};
-    // Split paid time around the same one-hour break as the full shift.
-    const span = (Date.parse(end)-Date.parse(start))/60000;
-    const paidHalf = (span - (span>60?60:0))/2;
-    return half==='am' ? {start:plusMinutes(end,-paidHalf),end} : {start,end:plusMinutes(start,paidHalf)};
+  // The planner validates edits against the weekly baseline. Employee views,
+  // attendance and PTO use the latest published assignment for each date.
+  let paidLunchOn: (d: DateKey) => boolean = () => false;
+  let lookupDuty: (id: string, d: DateKey) => ReturnType<typeof publishedShift> = () => undefined;
+  const dutyFor = (p: DirectoryPerson, d: DateKey, baseline=false, paidLunch=paidLunchOn(d)) => {
+    const key=p.id+'|'+d;
+    const half=halves.get(key);
+    const holiday=HOLIDAYS[d]?.kind??null;
+    const leave=onLeave.has(key);
+    const assignment=(baseline&&!half&&!leave)||holiday==='regular'?undefined:lookupDuty(p.id,d);
+    const rest=assignment===undefined?p.restDays.includes(isoWeekday(d)):assignment===null;
+    const source=assignment===undefined?'weekly' as const:'planner' as const;
+    const assigned=assignment?bounds(d,assignment,ZONE):undefined;
+    let start=assigned?.start??at(d,p.shift.start[0],p.shift.start[1]);
+    let end=assigned?.end??at(p.shift.night===true?addDays(d,1):d,p.shift.end[0],p.shift.end[1]);
+    const span=Math.round((Date.parse(end)-Date.parse(start))/60000);
+    const meal=assignment?.breakMinutes??(span>60?60:0);
+    const paid=rest||holiday==='regular'?0:span-(paidLunch?0:meal);
+    const scheduled=p.scheduleAvailable!==false&&!rest&&!leave&&holiday!=='regular';
+    let pto=leave?paid:0;
+    if(half&&scheduled){
+      const first=Math.floor(paid/2);
+      pto=half==='am'?first:paid-first;
+      if(half==='am')start=plusMinutes(end,-(paid-first));
+      else end=plusMinutes(start,first);
+    }
+    return {start,end,scheduled,assignment,source,rest,holiday,leave,half,pto,
+      breakMinutes:half||!scheduled?0:meal,unpaid:paidLunch||half||!scheduled?0:meal,
+      minutes:scheduled?paid-pto:0};
+  };
+  const isScheduled = (p:DirectoryPerson,d:DateKey)=>dutyFor(p,d).scheduled;
+  const shiftWindow = (p:DirectoryPerson,d:DateKey)=>{
+    const {start,end}=dutyFor(p,d);
+    return {start,end};
   };
 
   // ------------------------------------------------------------ attendance seed
@@ -586,6 +634,31 @@ export function createMockApi(options: MockApiOptions): NForceApi {
   const audit = (actorId: UserId, action: string, detail: string, at = now().toISOString()) =>
     auditLog.push({ id: nextId('aud'), at, actorId, action, detail });
 
+  const structureContext=()=>{
+    const me=actor();
+    const allowed=(permission:Permission)=>authorize(subjectOf(me),permission,{organizationId:ORG_ID},now()).allowed;
+    const admin=allowed('admin.settings');
+    const hr=allowed('people.view')&&allowed('people.view.sensitive');
+    if(ds||!allowed('people.directory'))throw new ApiError('forbidden','Employee directory unavailable.');
+    return {admin,private:hr,viewer:me.id,
+      reports:(id:string)=>(me.role==='manager'||me.role==='supervisor')&&chainOf(person(UserId(id))).includes(me.id),
+      active:(id:string)=>byId.has(UserId(id))&&!offboarded.has(UserId(id)),
+      canManage:(id:string)=>hr&&byId.has(UserId(id))&&memberAccess(me,person(UserId(id))).canEdit,
+      makeId:()=>nextId('unit')};
+  };
+  function updateDemoRecord(id:UserId,record?:EmployeeRecordPatch){
+    let next={...structure,version:structure.version+1};
+    if(record&&Object.keys(record).length>0){
+      if(!structureContext().private) throw new ApiError('forbidden','Cannot edit private fields.');
+      const {employeeId,...other}=record;
+      if(employeeId!==undefined)next=changeStructure(structure,structure.version,
+        {kind:'edit',users:[id],patch:{employeeId}}, {...structureContext(),canManage:()=>true});
+      const changed={...privateChanges.get(id),...other};
+      if(!validRecord(Object.fromEntries(Object.entries(changed).filter(([,v])=>v!==null))))throw new ApiError('invalid_record','Invalid employee details.');
+      privateChanges.set(id,changed);
+    }
+    structure=next;
+  }
   function settings() {
     const me = actor();
     if (ds || !authorize(subjectOf(me), 'admin.settings', { organizationId: ORG_ID }, now()).allowed)
@@ -595,11 +668,13 @@ export function createMockApi(options: MockApiOptions): NForceApi {
 
 
   // ------------------------------------------------------------ requests
+  let routing=defaultRouting();
   const requests: RequestRecord[] = [];
   const submit = (requester: DirectoryPerson, payload: RequestPayload, submittedAt: string): RequestRecord => {
-    const chain = buildApprovalChain(requester.id, orgMembers);
+    const rule=routing.rules[payload.kind];
+    const chain = buildApprovalChain(requester.id, orgMembers,rule.route);
     if (!chain.ok) throw new ApiError(chain.error.code, chain.error.message);
-    const record: RequestRecord = { id: nextId('req'), kind: payload.kind, payload, submittedAt, state: chain.value };
+    const record: RequestRecord = { rule,id: nextId('req'), kind: payload.kind, payload, submittedAt, state: chain.value };
     requests.push(record);
     audit(requester.id, 'request.submitted', payload.kind, submittedAt);
     return record;
@@ -690,7 +765,9 @@ export function createMockApi(options: MockApiOptions): NForceApi {
       periodStart: start,
       periodEnd: end,
       entries,
-      adjustments: [],
+      adjustments: workforce.forWeek(p.id,start).flatMap(({author,row})=>row.status==='approved'?[{
+        date:row.workDate,deltaMinutes:row.deltaMinutes,reason:row.reason,by:author,at:row.decidedAt??row.issuedAt,
+      }]:[]),
       ...stateOf(p.id, start),
     };
   };
@@ -700,12 +777,31 @@ export function createMockApi(options: MockApiOptions): NForceApi {
   const otMinutes = (rs: RequestRecord[], status: ApprovalState['status']) =>
     rs.filter((r) => r.state.status === status).reduce((n, r) => n + (r.payload.kind === 'overtime' ? r.payload.minutes : 0), 0);
 
+  /** Replay approved interval edits before classification. Keep the physical
+   * attendance record intact, including the actual unpaid pauses. */
+  const effectiveSessions=(p:DirectoryPerson,start:DateKey,end:DateKey):WorkSession[]=>{
+    const original=sessionsIn(p,start,end);
+    const edits=workforce.changes(p.id,start,end).flatMap(({row})=>row.status==='approved'&&row.ranges?[row]:[]);
+    if(!edits.length)return original;
+    const dates=new Set(edits.map(r=>r.workDate));
+    const results=original.filter(s=>!dates.has(s.workDate));
+    for(const date of dates){
+       let spans=original.filter(s=>s.workDate===date).flatMap(s=>s.clockOut?subtractSpans([{start:s.clockIn,end:s.clockOut}],
+            s.breaks.map(b=>({start:b.start,end:b.end??s.clockOut!}))):[]);
+       for(const row of edits.filter(c=>c.workDate===date))spans=correctSpans(spans,row.ranges!,row.deltaMinutes);
+       results.push(...spans.map(s=>({workDate:date,clockIn:s.start,clockOut:s.end,breaks:[],overnight:localDateKey(new Date(s.end),ZONE)!==date})));
+    }
+    return results.sort((a,b)=>Date.parse(a.clockIn)-Date.parse(b.clockIn));
+  };
+  const unplacedDelta=(id:UserId,start:DateKey)=>workforce.forWeek(id,start).reduce((n,c)=>n+
+     (c.row.status==='approved'&&!c.row.ranges?c.row.deltaMinutes:0),0);
   const classify = (p: DirectoryPerson, start: DateKey): TimesheetDay[] => {
-    const sessions = sessionsIn(p, start, addDays(start, 6));
+    const sessions = effectiveSessions(p, start, addDays(start, 6));
+    const raw=sessionsIn(p,start,addDays(start,6));
     return classifySessions(sessions, payCtx(p)).map((day) => {
       const rs = overtimeRequests(p, day.date);
       const daySessions = sessions.filter((s: WorkSession) => s.workDate === day.date);
-      const breakMinutes = daySessions.reduce((n, s) => n + Math.round(sessionTotals(s, now()).breakMs / 60_000), 0);
+      const breakMinutes = raw.filter(s=>s.workDate===day.date).reduce((n, s) => n + Math.round(sessionTotals(s, now()).breakMs / 60_000), 0);
       const holiday = HOLIDAYS[day.date];
       const firstIn = daySessions.map((s) => s.clockIn).sort()[0];
       const outs = daySessions.map((s) => s.clockOut);
@@ -741,16 +837,15 @@ export function createMockApi(options: MockApiOptions): NForceApi {
   }
   const lockedPeriods = new Set<DateKey>(ds?.lockedPeriods ?? Array.from({ length: HISTORY_WEEKS - 1 }, (_, i) => addDays(lastWeek, -7 * (i + 1))));
   const workforce = demoWorkforce({
-    actor, people, person, members: orgMembers, sessions: sessionsIn, now, today, nextId, audit,
+    actor, people, person, members: orgMembers, sessions: sessionsIn, effectiveSessions, now, today, nextId, audit,
+    checkRanges:(id:UserId,d:DateKey,delta:number,spans:TimeSpan[])=>hourData.checkRanges(id,d,delta,spans),
     status: (id, start) => lockedPeriods.has(start) ? 'locked' : stateOf(id, start).status,
   });
 
   const sheetTotals = (p: DirectoryPerson, start: DateKey) => {
     const days = classify(p, start);
-    const changes = workforce.forWeek(p.id, start);
     return {
-      minutes: days.reduce((n, d) => n + d.workedMinutes, 0) +
-        changes.reduce((n, c) => n + (c.row.status === 'approved' ? c.row.deltaMinutes : 0), 0),
+      minutes: days.reduce((n, d) => n + d.workedMinutes, 0) + unplacedDelta(p.id,start),
       overtimeMinutes: days.reduce((n, d) => n + d.overtimeMinutes, 0),
     };
   };
@@ -781,7 +876,7 @@ export function createMockApi(options: MockApiOptions): NForceApi {
   const canDecideRecord = (r: RequestRecord, me: DirectoryPerson) =>
     r.state.status === 'pending' &&
     r.state.requesterId !== me.id &&
-    (currentApprovers(r.state).includes(me.id) || isOwner(me)) &&
+    (currentApprovers(r.state).includes(me.id) || (isOwner(me) && r.state.routing!=='sequential')) &&
     can(DECIDE_PERMISSION[r.kind], person(r.state.requesterId));
 
   const toItem = (r: RequestRecord, me: DirectoryPerson): ApprovalItem => {
@@ -843,7 +938,7 @@ export function createMockApi(options: MockApiOptions): NForceApi {
     const ws = weekStart(today());
     return people().filter((p) => p.id !== me.id && can('attendance.view', p) &&
       ((me.role !== 'supervisor' && me.role !== 'manager') || workforce.scope(me, p.id))).map((p) => {
-      const days = classifySessions(sessionsIn(p, ws, addDays(ws, 6)), payCtx(p));
+      const days = classifySessions(effectiveSessions(p, ws, addDays(ws, 6)), payCtx(p));
       const open = replayOf(p.id).sessions.find((s) => s.clockOut === undefined && s.workDate >= ws);
       const openMinutes = open !== undefined ? Math.floor(sessionTotals(open, now()).workedMs / 60_000) : 0;
       const manager = p.managerId !== undefined ? byId.get(p.managerId) : undefined;
@@ -854,7 +949,7 @@ export function createMockApi(options: MockApiOptions): NForceApi {
         ...(manager !== undefined ? { managerName: manager.name } : {}),
         ...memberStatus(p),
         weekMinutes: days.reduce((n, d) => n + d.workedMinutes, 0) + openMinutes +
-          workforce.forWeek(p.id, ws).reduce((n, change) => n + (change.row.status === 'approved' ? change.row.deltaMinutes : 0), 0),
+          unplacedDelta(p.id,ws),
         weekOvertimeMinutes: days.reduce((n, d) => n + d.overtimeMinutes, 0),
         weekNightMinutes: days.reduce((n, d) => n + d.nightMinutes, 0),
         pendingRequests: requests.filter((r) => r.state.requesterId === p.id && r.state.status === 'pending').length,
@@ -872,8 +967,7 @@ export function createMockApi(options: MockApiOptions): NForceApi {
     const weekWorkedMinutes = Math.floor(
       replay.sessions.filter((s) => s.workDate >= ws).reduce((sum, s) => sum + sessionTotals(s, t).workedMs, 0) / 60_000,
     );
-    const window = shiftWindow(p, d);
-    const scheduledTodayMinutes = isScheduled(p, d) ? (Date.parse(window.end) - Date.parse(window.start)) / 60_000 - (halves.has(p.id+'|'+d)?0:60) : 0;
+    const scheduledTodayMinutes = dutyFor(p,open?.workDate??d).minutes;
     return {
       status: replay.status,
       ...(todays !== undefined ? { today: todays } : {}),
@@ -908,7 +1002,7 @@ export function createMockApi(options: MockApiOptions): NForceApi {
 
 
   // ------------------------------------------------------------ reporting
-  const isWorkday = (p: DirectoryPerson, d: DateKey) => p.scheduleAvailable !== false && !p.restDays.includes(isoWeekday(d)) && HOLIDAYS[d]?.kind !== 'regular';
+  const isWorkday = (p: DirectoryPerson, d: DateKey) => p.scheduleAvailable !== false && !dutyFor(p,d).rest && HOLIDAYS[d]?.kind !== 'regular';
   const groupName = (p: DirectoryPerson) => p.teamName ?? DEPARTMENTS[p.departmentId] ?? p.departmentId;
 
   /** One record per person per day: the single source for every attendance report. */
@@ -1016,11 +1110,74 @@ export function createMockApi(options: MockApiOptions): NForceApi {
     currency: 'PHP',
     closeDate: addDays(seedToday, Number(days)),
   }));
+  const salesVisible=(p:DirectoryPerson)=>authorize(subjectOf(p),'crm.view',{organizationId:ORG_ID},now()).allowed;
+  const sales=demoSales({
+    organization:ORG_ID,today,next:nextId,deals,
+    actor:()=>{
+      const me=actor();
+      return {id:me.id,enabled:!ds&&salesVisible(me),owner:me.role==='owner',manage:!ds&&me.role==='owner'&&
+        authorize(subjectOf(me),'crm.manage',{organizationId:ORG_ID},now()).allowed};
+    },
+    reps:()=>people().filter(p=>p.role!=='owner').map(p=>({id:p.id,name:p.name,enabled:salesVisible(p)})),
+    audit:(action,id)=>audit(actor().id,action,id),
+  });
   const history = new Map<string, import('./types').DealActivity[]>();
   const logDeal = (deal: Deal, action: import('./types').DealActivity['action']) => {
+    if(!ds)sales.capture(deal);
     history.set(deal.id, [{ at: now().toISOString(), action, stage: deal.stage }, ...(history.get(deal.id) ?? [])]);
     audit(actor().id, 'crm.' + action, deal.id);
   };
+  const decideOne = (id:string,decision:'approve'|'return',reason?:string) => {
+    const me = actor();
+    const r = requests.find((x) => x.id === id);
+    if (r === undefined) throw new ApiError('not_found', 'This request no longer exists.');
+    const requester = person(r.state.requesterId);
+    if (requester.id === me.id) throw new ApiError('self_approval', 'You cannot decide your own request.');
+    const inChain = currentApprovers(r.state).includes(me.id);
+    if (r.state.status === 'pending' && (inChain || isOwner(me))) ensure(DECIDE_PERMISSION[r.kind], requester);
+    const override = !inChain && isOwner(me);
+    const result = decideApproval(r.state, me.id, decision, { now: now(), override, ...(reason !== undefined ? { reason } : {}) });
+    if (!result.ok) throw new ApiError(result.error.code, result.error.message);
+
+    // Validate dependent records BEFORE committing, so a decision is never half-applied.
+    const p0 = r.payload;
+    if (p0.kind === 'timesheet' && decision === 'approve') {
+      const current = sheetTotals(requester, p0.periodStart);
+      if (!readyForSubmission(requester, p0.periodStart) || current.minutes !== p0.minutes ||
+          current.overtimeMinutes !== p0.overtimeMinutes) {
+        throw new ApiError('conflict', 'Hours changed or are under review. Return the timesheet for resubmission.');
+      }
+    }
+    let sheetUpdate: SheetState | undefined;
+    if (p0.kind === 'timesheet' && result.value.status !== 'pending') {
+      const t = transitionTimesheet(sheetFor(requester, p0.periodStart), result.value.status === 'approved' ? 'approve' : 'return', subjectOf(me), {
+        now: now(),
+        ...(reason !== undefined ? { reason } : {}),
+      });
+      if (!t.ok) throw new ApiError(t.error.code, t.error.message);
+      sheetUpdate = { status: t.value.status, history: [...t.value.history], version: t.value.version };
+    }
+    r.state = result.value;
+    audit(me.id, `request.${decision}`, `${r.kind} · ${requester.name}`);
+    if (sheetUpdate !== undefined && p0.kind === 'timesheet') sheetState.set(sheetKey(requester.id, p0.periodStart), sheetUpdate);
+
+    // Effects of a FINAL decision on the authoritative records.
+    const p = r.payload;
+    const approved = r.state.status === 'approved';
+    if (approved && p.kind === 'leave') {
+      balances.set(requester.id, balancesOf(requester).map((b) => (b.leaveTypeId === p.leaveTypeId ? { ...b, available: b.available - p.days } : b)));
+    }
+    if (approved && (p.kind === 'leave' || p.kind === 'day_off')) {
+      markLeave(requester.id,p);
+    }
+    if (approved && p.kind === 'correction' && p.requestedAt) {
+      events.set(requester.id, [
+        ...eventsOf(requester.id),
+        { id: nextId('evt'), idempotencyKey: nextId('corr'), organizationId: ORG_ID, userId: requester.id, type: 'clock_out', occurredAt: p.requestedAt, source: 'correction', note: p.note },
+      ]);
+    }
+  };
+
   const readNotifications = new Set<string>();
 
   const respond = async <T>(fn: () => T): Promise<T> => {
@@ -1040,12 +1197,172 @@ export function createMockApi(options: MockApiOptions): NForceApi {
     return audits;
   };
 
+  function recordPunch(type:AttendanceEventType,idempotencyKey:string,occurredAt:string) {
+    const me=actor();
+    ensure('attendance.clock',me);
+    const candidate:AttendanceEvent={id:nextId('evt'),idempotencyKey,organizationId:ORG_ID,userId:me.id,type,occurredAt,source:'mobile'};
+    const result=recordEvent(eventsOf(me.id),candidate,{timeZone:ZONE,now:now()});
+    if(!result.ok)throw new ApiError(result.error.code,result.error.message);
+    if(!result.value.duplicate){
+      events.set(me.id,[...eventsOf(me.id),result.value.event]);
+      audit(me.id,'attendance.'+type,'mobile');
+    }
+  }
+  const planFor=(p:DirectoryPerson,d:DateKey,r:HoursRule):ShiftPlan|null=>{
+    if(p.scheduleAvailable===false)return null;
+    const {holiday,rest,start,end,scheduled,source,leave,half,pto,unpaid}=dutyFor(p,d,false,isPaid('lunch',r));
+    const off=leave&&requests.some(rec=>rec.state.status==='approved'&&rec.state.requesterId===p.id&&rec.payload.kind==='day_off'&&
+        rec.payload.start<=d&&rec.payload.end>=d);
+    return {holiday,rest,start:scheduled?start:null,end:scheduled?end:null,source,unpaid,
+      pto:off?0:Math.min(1440,pto),leave:leave?off?'day_off':'full':half&&scheduled?'half':'none'};
+  };
+  const hourData:ReturnType<typeof createDemoHours>=createDemoHours({
+    org:ORG_ID,zone:ZONE,actor,now,employee:person,plan:planFor,sessions:sessionsIn,events:eventsOf,
+    access:(id)=>{
+      if(ds||!orgMembers.has(id)||!can('timesheet.view',actor()))return undefined;
+      return workforce.scope(actor(),id)?.mode;
+    },
+    allow:permission=>{
+      if(ds)throw new ApiError('forbidden','Use the verified workspace.');
+      if(permission==='admin')settings();
+      else ensure(permission==='clock'?'attendance.clock':'attendance.view',actor());
+    },
+    canSeeAudit:async(id,from,to,revision)=>(await requiredAudits().payrollAudits(from)).some(row=>row.userId===id&&row.revision===revision&&row.periodEnd===to&&!!row.completedAt),
+    audit:(action,detail)=>audit(actor().id,action,detail),
+    locked:(id,d)=>lockedPeriods.has(weekStart(d))||stateOf(id,weekStart(d)).status==='locked',
+    overtime:(p,d)=>otMinutes(overtimeRequests(p,d),'approved'),
+    changes:(id,d)=>workforce.forWeek(id,weekStart(d)).map(c=>c.row).filter(r=>r.workDate===d),
+    startUnpaid:(key,at)=>recordPunch('break_start',key,at)
+  });
+  paidLunchOn=hourData.paidLunchOn;
+
   // ------------------------------------------------------------ API
-  return {
+  const api:NForceApi={
+    ...hourData.api,
+    hourRoster:()=>respond(()=>{
+      const me=actor();
+      if(ds)throw new ApiError('forbidden','Use the verified workspace.');
+      const list=people().flatMap(p=>{
+        const scope=workforce.scope(me,p.id);
+        if(!scope||!scope.depth||!can('timesheet.view',p))return [];
+        const chain=chainOf(p);
+        const managers=(scope.depth<0 ? chain : chain.slice(0,scope.depth)).map(id=>person(id).name);
+        return [{userId:p.id,name:p.name,managers,team:p.teamName??null,department:DEPARTMENTS[p.departmentId]??null}];
+      });
+      return {organizationId:ORG_ID,viewerId:me.id,people:list.sort((a,b)=>a.name.localeCompare(b.name)||a.userId.localeCompare(b.userId))};
+    }),
+    ...sales.api,
+    ...demoPerformance({
+      organization:ORG_ID,current:()=>{
+        if(ds||offboarded.has(actor().id))throw new ApiError('forbidden','Reviews unavailable.');
+        return actor().id;
+      },today,next:nextId,audit:(action,id)=>audit(actor().id,action,id),departments:()=>units.departments,
+      context:()=>{
+        const me=actor();
+        const manage=['owner','hr'].includes(me.role)&&can('people.manage',me)&&can('people.view.sensitive',me);
+        const organizationScope=['owner','hr','executive','operations'].includes(me.role)&&can('reports.team',me);
+        return {manage,organizationScope,people:people().map(p=>({
+          id:p.id,name:p.name,departmentId:p.departmentId==='unassigned'?null:p.departmentId,department:DEPARTMENTS[p.departmentId]??'—',
+          authority:me.id===p.id?'self':manage?'hr':(me.role==='manager'||me.role==='supervisor')&&chainOf(p).includes(me.id)&&can('reports.team',p)?me.role:null,
+        }))};
+      },
+      measure:(id,{from,to})=>{
+        const p=P(id),tasks=tasksOf(p).filter(t=>t.due&&t.due>=from&&t.due<=to);
+        let approvedMinutes=0;
+        for(let week=addDays(from,(8-isoWeekday(from))%7);addDays(week,6)<=to;week=addDays(week,7)){
+          if(['approved','locked'].includes(stateOf(p.id,week).status))approvedMinutes+=sheetTotals(p,week).minutes;
+        }
+        return {approvedMinutes,due:tasks.length,finished:tasks.filter(t=>t.status==='done').length};
+      },
+    }),
+    ...demoViews(()=>{
+      const me=actor();
+      if(ds||offboarded.has(me.id))throw new ApiError('forbidden','Preferences unavailable.');
+      return {id:me.id,department:me.departmentId,admin:authorize(subjectOf(me),'admin.settings',{organizationId:ORG_ID},now()).allowed,
+        departments:units.departments.map(d=>d.id),audit:(id)=>audit(me.id,'dashboard.updated',id)};
+    }),
     payrollAudits: async period => requiredAudits().payrollAudits(period),
     completeAudit: async (row, finding, note) => requiredAudits().completeAudit(row, finding, note),
     prepareRelease: async row => requiredAudits().prepareRelease(row),
     authorizeRelease: async row => requiredAudits().authorizeRelease(row),
+    directoryBatch:(version,input)=>respond(()=>{
+      const me=actor(),s=subjectOf(me);
+      if(ds||!authorize(s,'people.manage',{organizationId:ORG_ID},now()).allowed)throw new ApiError('forbidden','Cannot manage employees.');
+      if(version!==structure.version)throw new ApiError('conflict','The directory changed. Reload before saving.');
+      const batch=batchSchema.safeParse(input);
+      if(!batch.success)throw new ApiError('invalid','Check the employee rows.');
+      const b=batch.data;
+      const prepared:DirectoryPerson[]=[];
+      if(b.kind==='invite'){
+        checkControl('people.create');
+        for(const row of b.rows){
+          if(!canAssignRole(s,row.role,{now:now()}).allowed)throw new ApiError('escalation','Cannot assign this role.');
+          if(invitedEmails.has(row.email))throw new ApiError('conflict','Duplicate employee address.');
+          const manager=person(UserId(row.managerId));
+          if(offboarded.has(manager.id))throw new ApiError('invalid','Inactive manager.');
+          const a=stageAssignment({departmentId:row.departmentId,teamId:row.teamId},units,{departmentId:null},nextId);
+          prepared.push(mk('u_'+nextId('emp'),row.name,row.title,row.role,Math.abs(hash(row.name))%360,{
+            departmentId:DepartmentId(a.departmentId??'unassigned'),managerId:manager.id,
+            ...(a.team?{teamId:TeamId(a.team.id),teamName:a.team.name}:{})}));
+        }
+      }else{
+        const c=b.change;
+        const proposed=new Map(orgMembers);
+        if(c.managerId&&!orgMembers.has(UserId(c.managerId)))throw new ApiError('invalid','Inactive manager.');
+        for(const id of b.users){
+          const p=person(UserId(id));
+          if(!memberAccess(me,p).canEdit)throw new ApiError('forbidden','A selected employee cannot be edited.');
+          const a=stageAssignment(c.placement??{},units,{departmentId:p.departmentId==='unassigned'?null:p.departmentId,teamId:p.teamId},nextId);
+          const {teamId:_id,teamName:_team,...base}=p;
+          const next={...base,title:c.title??p.title,managerId:c.managerId?UserId(c.managerId):p.managerId,
+            departmentId:DepartmentId(a.departmentId??'unassigned'),...(a.team?{teamId:TeamId(a.team.id),teamName:a.team.name}:{})};
+          proposed.set(next.id,{id:next.id,managerId:next.managerId,roles:[next.role]});
+          prepared.push(next);
+        }
+        if(prepared.some(p=>!managerChain(p.id,proposed).ok))throw new ApiError('invalid','That transfer would create a reporting loop.');
+      }
+      for(const [idx,p] of prepared.entries()){
+        replacePerson(p);
+        if(b.kind==='invite'){
+          const email=b.rows[idx]!.email;
+          invitedEmails.add(email);
+          privateChanges.set(p.id,{workEmail:email});
+          balances.set(p.id,LEAVE_POLICIES.filter(l=>l.annualDays>0).map((l,j)=>({
+            leaveTypeId:l.leaveTypeId,name:l.name,available:l.annualDays,entitled:l.annualDays,hue:[225,150,285][j]??225,
+          })));
+        }
+      }
+      structure={...structure,version:structure.version+1};
+      if(b.kind==='transfer')reroutePending();
+      audit(me.id,'directory.'+b.kind,'Employees · '+prepared.length);
+      return prepared.length;
+    }),
+    companyStructure:()=>respond(()=>visibleStructure(structure,structureContext())),
+    updateStructure:(version,change)=>respond(()=>{
+      const ctx=structureContext();
+      structure=changeStructure(structure,version,change,ctx);
+      audit(actor().id,'structure.'+change.kind,'Revision '+structure.version+(change.kind==='edit'?' · '+change.users.length:''));
+      return visibleStructure(structure,ctx);
+    }),
+    roleCatalog: () => respond(() => {
+      settings();
+      return roleCatalogSchema.parse(roles);
+    }),
+    updateRoles: (version,change) => respond(() => {
+      settings();
+      const me=actor();
+      if(!isOwner(me))throw new ApiError('forbidden','Only owners can change roles.');
+      roles=applyRoleChange(roles,version,change,people().filter(p=>p.role!=='owner'&&p.id!==me.id).map(p=>p.id),()=>nextId('profile'));
+      audit(me.id,'access.'+change.kind,'Revision '+roles.version+' · '+(change.id??roles.profiles.at(-1)?.id??'default')+
+        (change.kind==='assign'?' · '+change.users.length:''));
+      return roleCatalogSchema.parse(roles);
+    }),
+    authorizeExport: (area,format,count) => respond(() => {
+      const me=actor();
+      if(ds || offboarded.has(me.id))throw new ApiError('forbidden','Unavailable.');
+      validateExport(limitsOf(me),area,format,count);
+      audit(me.id,'table.export',area+' · '+format+' · '+count);
+    }),
     organizationSettings: () => respond(settings),
     updateOrganization: (version, input) => respond(() => {
       settings();
@@ -1086,7 +1403,7 @@ export function createMockApi(options: MockApiOptions): NForceApi {
         return {
           user: view(me),
           organization: { id: ORG_ID, name: business.name, timeZone: ZONE },
-          identity: { sales: salesFor(me), name: business.name, logo: business.logo, color: business.color, blocked: blocking(restrictions, me.role, me.departmentId, me.id) },
+          identity: { ...(limitsOf(me)?{limits:[...(limitsOf(me)??[])],profileName:profileFor(roles,me.id)?.name}:{}), sales: salesFor(me), name: business.name, logo: business.logo, color: business.color, blocked: blocking(restrictions, me.role, me.departmentId, me.id) },
           role: me.role,
           ...(me.teamName !== undefined ? { teamName: me.teamName } : {}),
           ...(manager !== undefined ? { manager: view(manager) } : {}),
@@ -1117,19 +1434,13 @@ export function createMockApi(options: MockApiOptions): NForceApi {
       }),
 
     pendingClock: async () => null,
+    appendClock: async () => { throw new ApiError('not_found','No interrupted clock action.'); },
     resolveClock: async () => { throw new ApiError('not_found','No interrupted clock action.'); },
     clock: (type, idempotencyKey) =>
       respond(() => {
-        const me = actor();
-        ensure('attendance.clock', me);
-        const candidate: AttendanceEvent = { id: nextId('evt'), idempotencyKey, organizationId: ORG_ID, userId: me.id, type, occurredAt: now().toISOString(), source: 'mobile' };
-        const result = recordEvent(eventsOf(me.id), candidate, { timeZone: ZONE, now: now() });
-        if (!result.ok) throw new ApiError(result.error.code, result.error.message);
-        if (!result.value.duplicate) {
-          events.set(me.id, [...eventsOf(me.id), result.value.event]);
-          audit(me.id, `attendance.${type}`, 'mobile');
-        }
-        return snapshot(me);
+        hourData.checkKey(actor().id,idempotencyKey);
+        recordPunch(type,idempotencyKey,now().toISOString());
+        return snapshot(actor());
       }),
 
     shifts: (from, to) =>
@@ -1137,8 +1448,8 @@ export function createMockApi(options: MockApiOptions): NForceApi {
         const me = actor();
         ensure('schedule.view', me);
         return dateRange(from, to).flatMap((d): Shift[] => {
-          if (!isScheduled(me, d)) return [];
-          const w = shiftWindow(me, d);
+          const w=dutyFor(me,d,true);
+          if(!w.scheduled)return [];
           const holiday = HOLIDAYS[d];
           const crew = people().filter((p) => p.id !== me.id && p.teamId !== undefined && p.teamId === me.teamId && isScheduled(p, d)).slice(0, 4);
           return [
@@ -1147,9 +1458,10 @@ export function createMockApi(options: MockApiOptions): NForceApi {
               date: d,
               start: w.start,
               end: w.end,
-              role: me.teamName ?? me.title,
-              location: me.location,
-              night: me.shift.night === true,
+              breakMinutes:w.breakMinutes,unpaidMinutes:w.unpaid,
+              role: w.assignment?.role??me.teamName ?? me.title,
+              location: w.assignment?.location??me.location,
+              night: localDateKey(new Date(w.end),ZONE)!==d,
               ...(holiday !== undefined ? { holiday } : {}),
               teammates: crew.map(view),
             },
@@ -1167,15 +1479,13 @@ export function createMockApi(options: MockApiOptions): NForceApi {
         const rows = visible.map((p): RosterRow => {
           const cells = days.map((d) => {
             const holiday = HOLIDAYS[d];
+            const w=dutyFor(p,d,true);
             let cell: RosterCell;
             if (onLeave.has(`${p.id}|${d}`)) cell = { kind: 'leave' };
             else if (holiday?.kind === 'regular' && !p.restDays.includes(isoWeekday(d))) cell = { kind: 'holiday', name: holiday.name };
-            else if (!isScheduled(p, d)) cell = { kind: 'off' };
-            else {
-              const w = shiftWindow(p, d);
-              cell = { kind: 'shift', start: w.start, end: w.end, night: p.shift.night === true, minutes: Math.max(0, (Date.parse(w.end) - Date.parse(w.start)) / 60_000 - 60) };
-            }
-            return { date: d, cell };
+            else if (!w.scheduled) cell = { kind: 'off' };
+            else cell = {kind:'shift',start:w.start,end:w.end,night:localDateKey(new Date(w.end),ZONE)!==d,minutes:w.minutes};
+            return {date:d,cell,paidLunch:paidLunchOn(d)};
           });
           return {
             person: view(p),
@@ -1225,6 +1535,7 @@ export function createMockApi(options: MockApiOptions): NForceApi {
       respond(() => {
         const me = actor();
         ensure('work.view', me);
+        checkControl('work.edit');
         const list = tasksOf(me);
         const task = list.find((t) => t.id === id);
         if (task === undefined) throw new ApiError('not_found', 'That task no longer exists.');
@@ -1303,9 +1614,18 @@ export function createMockApi(options: MockApiOptions): NForceApi {
         return toMyRequest(submit(me, { kind: 'overtime', date: input.date, minutes: input.minutes, reason }, now().toISOString()));
       }),
 
-    approverPreview: () =>
+    approvalRouting:()=>respond(()=>readRouting(routing)),
+    saveApprovalRouting:(input)=>respond(()=>{
+      settings();
+      const next=readRouting(input);
+      if(next.version!==routing.version)throw new ApiError('conflict','Refresh the approval routes.');
+      routing={...next,version:next.version+1};
+      audit(actor().id,'approval.routing_changed',String(routing.version));
+      return readRouting(routing);
+    }),
+    approverPreview: (kind='leave') =>
       respond(() => {
-        const chain = buildApprovalChain(actor().id, orgMembers);
+        const chain = buildApprovalChain(actor().id, orgMembers,routing.rules[kind].route);
         if (!chain.ok) throw new ApiError(chain.error.code, chain.error.message);
         return stepViews(chain.value);
       }),
@@ -1322,58 +1642,41 @@ export function createMockApi(options: MockApiOptions): NForceApi {
           .map((r) => toItem(r, me));
       }),
 
-    decide: (id, decision, reason) =>
-      respond(() => {
-        const me = actor();
-        const r = requests.find((x) => x.id === id);
-        if (r === undefined) throw new ApiError('not_found', 'This request no longer exists.');
-        const requester = person(r.state.requesterId);
-        if (requester.id === me.id) throw new ApiError('self_approval', 'You cannot decide your own request.');
-        const inChain = currentApprovers(r.state).includes(me.id);
-        if (r.state.status === 'pending' && (inChain || isOwner(me))) ensure(DECIDE_PERMISSION[r.kind], requester);
-        const override = !inChain && isOwner(me);
-        const result = decideApproval(r.state, me.id, decision, { now: now(), override, ...(reason !== undefined ? { reason } : {}) });
-        if (!result.ok) throw new ApiError(result.error.code, result.error.message);
+    decide:(id,decision,reason)=>respond(()=>decideOne(id,decision,reason)),
+    decideBatch:(entries,decision,reason)=>respond(()=>{
+      const reviewer=actor().id;
+      const items=checkBatch(entries,decision,reason).map(entry=>{
+        const request=requests.find(r=>r.id===entry.id);
+        const pending=request?.state.steps.find(step=>step.status==='pending');
+        if(!request||request.state.status!=='pending'||request.state.requesterId!==entry.requesterId
+          ||pending?.approverId!==reviewer||pending.level!==entry.level||!canDecideRecord(request,actor()))
+          throw new ApiError('conflict','Refresh the selected requests.');
+        return request;
+      });
+      // Demo decisions are synchronous. Keep rollback copies of every affected
+      // record so a failed final approval cannot leave a partial decision.
+      const before=items.map(r=>r.state),auditLength=auditLog.length;
+      const leaves=new Set(onLeave);
+      const backup=<K,V>(map:Map<K,V>)=>{
+        const saved=new Map(map);
+        return ()=>{map.clear();saved.forEach((x,k)=>map.set(k,x));};
+      };
+      const restore=[backup(halves),backup(sheetState),backup(balances),backup(events)];
+      try{ for(const request of items)decideOne(request.id,decision,reason); }
+      catch(error){
+        restore.forEach(undo=>undo());auditLog.length=auditLength;
+        onLeave.clear();leaves.forEach(key=>onLeave.add(key));
+        items.forEach((r,index)=>{r.state=before[index]!;});
+        throw error;
+      }
+    }),
 
-        // Validate dependent records BEFORE committing, so a decision is never half-applied.
-        const p0 = r.payload;
-        if (p0.kind === 'timesheet' && decision === 'approve') {
-          const current = sheetTotals(requester, p0.periodStart);
-          if (!readyForSubmission(requester, p0.periodStart) || current.minutes !== p0.minutes ||
-              current.overtimeMinutes !== p0.overtimeMinutes) {
-            throw new ApiError('conflict', 'Hours changed or are under review. Return the timesheet for resubmission.');
-          }
-        }
-        let sheetUpdate: SheetState | undefined;
-        if (p0.kind === 'timesheet' && result.value.status !== 'pending') {
-          const t = transitionTimesheet(sheetFor(requester, p0.periodStart), result.value.status === 'approved' ? 'approve' : 'return', subjectOf(me), {
-            now: now(),
-            ...(reason !== undefined ? { reason } : {}),
-          });
-          if (!t.ok) throw new ApiError(t.error.code, t.error.message);
-          sheetUpdate = { status: t.value.status, history: [...t.value.history], version: t.value.version };
-        }
-        r.state = result.value;
-        audit(me.id, `request.${decision}`, `${r.kind} · ${requester.name}`);
-        if (sheetUpdate !== undefined && p0.kind === 'timesheet') sheetState.set(sheetKey(requester.id, p0.periodStart), sheetUpdate);
-
-        // Effects of a FINAL decision on the authoritative records.
-        const p = r.payload;
-        const approved = r.state.status === 'approved';
-        if (approved && p.kind === 'leave') {
-          balances.set(requester.id, balancesOf(requester).map((b) => (b.leaveTypeId === p.leaveTypeId ? { ...b, available: b.available - p.days } : b)));
-        }
-        if (approved && (p.kind === 'leave' || p.kind === 'day_off')) {
-          markLeave(requester.id,p);
-        }
-        if (approved && p.kind === 'correction' && p.requestedAt) {
-          events.set(requester.id, [
-            ...eventsOf(requester.id),
-            { id: nextId('evt'), idempotencyKey: nextId('corr'), organizationId: ORG_ID, userId: requester.id, type: 'clock_out', occurredAt: p.requestedAt, source: 'correction', note: p.note },
-          ]);
-        }
-      }),
-
+    findReports:query=>respond(()=>{
+      const me=actor();
+      if(!hasTeamTab(me.role))return [];
+      return matchReports(people().filter(p=>p.managerId&&p.scheduleAvailable!==false&&chainOf(p).includes(me.id))
+        .map(p=>({userId:p.id,name:p.name,title:p.title??null,team:p.teamName??null,department:DEPARTMENTS[p.departmentId]??null})),query);
+    }),
     myTeam: start => respond(():TeamReport[]=>{
       requireWeek(start);
       const me=actor();
@@ -1384,9 +1687,9 @@ export function createMockApi(options: MockApiOptions): NForceApi {
         return [{userId:p.id,name:p.name,title:p.title,manager:person(p.managerId).name,depth,
           department:DEPARTMENTS[p.departmentId]??null,team:p.teamName??null,
           days:dateRange(start,addDays(start,6)).map(date=>{
-            const kind=p.restDays.includes(isoWeekday(date))?'rest':HOLIDAYS[date]?.kind==='regular'?'holiday':
-              onLeave.has(p.id+'|'+date)?'leave':'shift';
-            return {date,kind,...(kind==='shift'?shiftWindow(p,date):{start:null,end:null})};
+            const w=dutyFor(p,date);
+            const kind=w.holiday==='regular'?'holiday':w.leave?'leave':w.rest?'rest':'shift';
+            return {date,kind,start:w.scheduled?w.start:null,end:w.scheduled?w.end:null};
           })}];
       });
     }),
@@ -1423,8 +1726,7 @@ export function createMockApi(options: MockApiOptions): NForceApi {
           days,
           summary,
           totals: {
-            worked: sum((d) => d.workedMinutes) + workforce.forWeek(target.id, start).reduce(
-              (n, change) => n + (change.row.status === 'approved' ? change.row.deltaMinutes : 0), 0),
+            worked: sum((d) => d.workedMinutes) + unplacedDelta(target.id,start),
             regular: sum((d) => d.regularMinutes),
             overtime: sum((d) => d.overtimeMinutes),
             approvedOvertime: sum((d) => d.overtime.approvedMinutes),
@@ -1528,7 +1830,7 @@ export function createMockApi(options: MockApiOptions): NForceApi {
         const byUser = new Map(subjects.map((p) => [p.id as string, p]));
         const groupOf = (r: DayRecord) => groupName(byUser.get(r.userId) ?? me);
 
-        const laborMix = summarizePayLines(subjects.flatMap((p) => classifySessions(sessionsIn(p, from, to), payCtx(p))));
+        const laborMix = summarizePayLines(subjects.flatMap((p) => classifySessions(effectiveSessions(p, from, to), payCtx(p))));
         const teams = summarizeBy(current, groupOf).map((g) => ({
           name: g.key,
           headcount: subjects.filter((p) => groupName(p) === g.key).length,
@@ -1597,6 +1899,7 @@ export function createMockApi(options: MockApiOptions): NForceApi {
 
     createEmployee: (input) =>
       respond(() => {
+        checkControl('people.create');
         const me = actor();
         const s = subjectOf(me);
         if (!authorize(s, 'people.manage', { organizationId: ORG_ID }, now()).allowed) throw new ApiError('forbidden', "You can't add employees.");
@@ -1614,6 +1917,7 @@ export function createMockApi(options: MockApiOptions): NForceApi {
           managerId: manager.id,
           ...(team ? { teamId: TeamId(team.id), teamName: team.name } : {}),
         });
+        updateDemoRecord(p.id,input.record);
         commitAssignment(assignment);
         replacePerson(p);
         balances.set(p.id, LEAVE_POLICIES.filter(l=>l.annualDays>0).map((l,i)=>({
@@ -1662,8 +1966,10 @@ export function createMockApi(options: MockApiOptions): NForceApi {
             throw new ApiError(chain.error.code, 'That change would create a reporting loop.');
           }
         }
+        updateDemoRecord(id,patch.record);
         commitAssignment(assignment);
         replacePerson(next);
+        if(next.role==='owner' && profileFor(roles,id)) roles={...roles,version:roles.version+1,assignments:roles.assignments.filter(a=>a.userId!==id)};
         reroutePending();
         audit(me.id, 'member.updated', `${target.name}${patch.role !== undefined && patch.role !== target.role ? ` · ${patch.role}` : ''}`);
         return directoryEntry(next);
@@ -1690,8 +1996,11 @@ export function createMockApi(options: MockApiOptions): NForceApi {
           const { managerId: _old, ...rest } = report;
           replacePerson(r.newManagerId !== undefined ? { ...rest, managerId: r.newManagerId } : rest);
         }
+        structure={...structure,version:structure.version+1};
+        sales.offboard(id);
         offboarded.add(id);
         restrictions = restrictions.filter(r => r.scope !== 'employee' || r.id !== id);
+        if (profileFor(roles,id)) roles = {...roles,version:roles.version+1,assignments:roles.assignments.filter(a=>a.userId!==id)};
         rebuildOrg();
         reroutePending();
         audit(me.id, 'member.offboarded', target.name);
@@ -1731,7 +2040,7 @@ export function createMockApi(options: MockApiOptions): NForceApi {
         // Overtime this month (timesheet access).
         const monthStart = `${today().slice(0, 8)}01` as DateKey;
         const overtime = sees('timesheet.view')
-          ? classifySessions(sessionsIn(p, monthStart, today()), payCtx(p)).reduce(
+          ? classifySessions(effectiveSessions(p, monthStart, today()), payCtx(p)).reduce(
               (acc, day) => {
                 const rs = overtimeRequests(p, day.date);
                 return {
@@ -1747,7 +2056,7 @@ export function createMockApi(options: MockApiOptions): NForceApi {
         const hireDate = addDays('2019-03-04', h % 2400);
         const probationary = h % 11 === 0;
         const digits = (n: number, len: number) => String(Math.abs(hash(`${p.id}${n}`)) % 10 ** len).padStart(len, '0');
-        return {
+        const profile:PersonProfile={
           ...directoryEntry(p),
           chain: seesHierarchy(p) ? chainOf(p).map((id) => view(person(id))) : [],
           directReports: people()
@@ -1766,7 +2075,7 @@ export function createMockApi(options: MockApiOptions): NForceApi {
           ...(sensitive && ds === undefined
             ? {
                 sensitive: {
-                  employeeId: `NF-${String(1000 + (h % 9000))}`,
+                  employeeId: structure.records.find(r=>r.userId===p.id)?.employeeId,
                   hireDate,
                   tenureMonths: Math.max(0, Math.floor((Date.parse(today()) - Date.parse(hireDate)) / (30.4375 * 86_400_000))),
                   employmentType: probationary ? ('probationary' as const) : ('regular' as const),
@@ -1792,6 +2101,10 @@ export function createMockApi(options: MockApiOptions): NForceApi {
               }
             : {}),
         };
+        if(!profile.sensitive || !privateChanges.has(p.id))return profile;
+        const updated=Object.fromEntries(Object.entries({...privateDraft(profile),...privateChanges.get(p.id)}).filter(([,v])=>v!==null&&v!==undefined));
+        const result=withPrivateRecord(profile,updated,today());
+        return {...result,...(result.sensitive?{sensitive:{...result.sensitive,governmentIds:profile.sensitive.governmentIds}}:{})};
       }),
 
     payroll: (periodStart) =>
@@ -1820,6 +2133,7 @@ export function createMockApi(options: MockApiOptions): NForceApi {
           updates.push([p.id, { status: t.value.status, history: [...t.value.history], version: t.value.version }]);
         }
         for (const [id, st] of updates) sheetState.set(sheetKey(id, periodStart), st);
+        for(const p of people())hourData.freeze(p,periodStart);
         lockedPeriods.add(periodStart);
         audit(me.id, 'payroll.locked', periodStart);
       }),
@@ -1880,9 +2194,11 @@ export function createMockApi(options: MockApiOptions): NForceApi {
     dealActivity: (id) => respond(() => {
       if (!authorize(subjectOf(actor()), 'crm.view', { organizationId: ORG_ID }, now()).allowed)
         throw new ApiError('forbidden', 'Cannot view CRM.');
+      if(!deals.some(deal=>deal.id===id&&sales.visible(deal.account)))throw new ApiError('forbidden','Deal unavailable.');
       return [...(history.get(id) ?? [])];
     }),
     saveDeal: (input) => respond(() => {
+      checkControl(input.id===undefined?'crm.create':'crm.edit');
       const me = actor();
       if (!authorize(subjectOf(me), 'crm.manage', { organizationId: ORG_ID }, now()).allowed)
         throw new ApiError('forbidden', 'Cannot edit deals.');
@@ -1892,6 +2208,7 @@ export function createMockApi(options: MockApiOptions): NForceApi {
         throw new ApiError('invalid', 'Check the deal, account, amount and close date.');
       const i = deals.findIndex((d) => d.id === input.id);
       const prior = deals[i];
+      if(!salesVisible(me)||!sales.visible(account)||(prior&&!sales.visible(prior.account)))throw new ApiError('forbidden','Account unavailable.');
       if (input.id && (!prior || (prior.version ?? 1) !== input.version))
         throw new ApiError('conflict', 'Deal changed. Reopen it before saving.');
       const result = moveDealRule({
@@ -1909,16 +2226,18 @@ export function createMockApi(options: MockApiOptions): NForceApi {
       respond(() => {
         const me = actor();
         if (!authorize(subjectOf(me), 'crm.view', { organizationId: ORG_ID }, now()).allowed) throw new ApiError('forbidden', "You don't have access to CRM.");
-        return [...deals];
+        return deals.filter(d=>sales.visible(d.account)).map(d=>({...d}));
       }),
 
     moveDeal: (id, stage, reason) =>
       respond(() => {
+        checkControl('crm.edit');
         const me = actor();
         if (!authorize(subjectOf(me), 'crm.manage', { organizationId: ORG_ID }, now()).allowed) throw new ApiError('forbidden', 'You can view the pipeline but not change it.');
         const i = deals.findIndex((d) => d.id === id);
         const deal = deals[i];
         if (deal === undefined) throw new ApiError('not_found', 'That deal no longer exists.');
+        if(!salesVisible(me)||!sales.visible(deal.account))throw new ApiError('forbidden','Account unavailable.');
         const r = moveDealRule(deal, stage, reason);
         if (!r.ok) throw new ApiError(r.error.code, r.error.message);
         const moved = { ...r.value, version: (deal.version ?? 1) + 1 };
@@ -1933,10 +2252,20 @@ export function createMockApi(options: MockApiOptions): NForceApi {
         const out: NotificationItem[] = [];
         const mine = requests.filter((r) => currentApprovers(r.state).includes(me.id) && can(DECIDE_PERMISSION[r.kind], person(r.state.requesterId)));
         const pending = workforce.list().filter(c=>c.canDecide);
-        const count = mine.length + pending.length;
+        const due=requests.filter(r=>{
+          if(r.state.status!=='pending'||!can(DECIDE_PERMISSION[r.kind],person(r.state.requesterId)))return false;
+          const step=r.state.steps.find(s=>s.approverId===me.id);
+          const hours=(now().getTime()-Date.parse(r.submittedAt))/3_600_000;
+          return (step?.status==='pending'&&hours>=(r.rule?.remind??24))||
+            (step?.status==='waiting'&&step.level==='manager'&&hours>=(r.rule?.escalate??48));
+        });
+        const count = new Set([...mine, ...due].map(r=>r.id)).size + pending.length;
         if (count > 0) {
-          const newest = [...mine.map((r) => r.submittedAt), ...pending.map(c=>c.issuedAt)].sort().at(-1) ?? now().toISOString();
-          out.push({ id: `appr_${count}_${newest}`, kind: 'approval_needed', at: newest, read: false, params: { count: String(count) }, href: '/more/approvals' });
+          const escalated=due.filter(r=>r.state.steps.some(s=>s.approverId===me.id&&s.status==='waiting')).length;
+          const newest = [...mine.map(r=>r.submittedAt), ...pending.map(c=>c.issuedAt)].sort().at(-1) ?? now().toISOString();
+          out.push({id:'appr_'+me.id+'_'+count+'_'+newest+(due.length?'_'+today():''),
+            kind:'approval_needed',at:due.length?now().toISOString():newest,read:false,
+            params:{count:String(count),...(escalated?{escalated:String(escalated)}:{})},href:'/more/approvals'});
         }
         const cutoff = now().getTime() - 14 * 86_400_000;
         for (const r of requests) {
@@ -1988,6 +2317,9 @@ export function createMockApi(options: MockApiOptions): NForceApi {
         };
       }),
   };
+  lookupDuty=(id,d)=>publishedShift(api,id,d);
+  if(!ds)for(const start of lockedPeriods)for(const p of people())hourData.freeze(p,start);
+  return api;
 }
 
 /** Exposed for UI copy that needs the policy list (e.g. the request form). */

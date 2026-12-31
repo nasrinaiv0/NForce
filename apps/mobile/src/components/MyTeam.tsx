@@ -1,3 +1,9 @@
+import {ScheduleDayPanel} from './HourDetail';
+import {HoursTable} from './HoursTable';
+import {useCopy} from '@/i18n/copy';
+import {useRosterPlanner} from '@/data/rosterPlannerQueries';
+import {overlayReports} from '@/data/rosterPlannerOverlay';
+import { useTableFilter } from '@/state/listViews';
 import { addDays, isDateKey, formatDuration, isoWeekday, localDateKey, type DateKey, type SortSpec } from '@nforce/core';
 import { useQuery } from '@tanstack/react-query';
 import { Stack, router, useLocalSearchParams, type Href } from 'expo-router';
@@ -6,7 +12,7 @@ import { View } from 'react-native';
 
 import { payrollAuditFindingLabel } from '@/data/payrollAudit';
 import { api, keys, useProfile, useSession } from '@/data/queries';
-import { includesRow, type TableFilter } from '@/data/tableFilters';
+import { includesRow } from '@/data/tableFilters';
 import type { SessionInfo } from '@/data/types';
 import { hasTeamTab, type TeamReport } from '@/data/workforce';
 import { useAdjustments, useViewerKey, useWorkforceWeek } from '@/data/workforceQueries';
@@ -22,7 +28,7 @@ import { ErrorState, LoadingBlock, Screen } from './Screen';
 import { TableFilters } from './TableFilters';
 import { Text } from './Text';
 import { EmployeeWeek } from './TimeWorkspace';
-import { DeskTabs, Facts, Notice, PersonCell, WeekPicker, matches, sortRows } from './Workspace';
+import { DeskTabs, Facts, Notice, PersonCell, WeekPicker, matches, sortRows, RecordPanel } from './Workspace';
 
 const monday = (date: DateKey) => addDays(date, 1 - isoWeekday(date));
 type Day = TeamReport['days'][number];
@@ -33,7 +39,8 @@ function shift(d: Day, zone: string, i: I18n) {
 
 export function useReports(start: DateKey) {
   const viewer = useViewerKey();
-  return useQuery({
+  const planner=useRosterPlanner(start,7,hasTeamTab(viewer[3]));
+  const result=useQuery({
     queryKey: [...keys.all, 'my-team', ...viewer, start],
     queryFn: () => api.myTeam(start),
     enabled: hasTeamTab(viewer[3]),
@@ -42,6 +49,8 @@ export function useReports(start: DateKey) {
     staleTime: 0,
     refetchInterval: 30000,
   });
+  const plan=planner.isError?undefined:planner.data;
+  return {...result,data:plan&&result.data?overlayReports(result.data,plan):result.data};
 }
 
 export function MyTeam() {
@@ -69,7 +78,7 @@ function Roster({ session }: { session: SessionInfo }) {
   const date = picked ?? today;
   const start = monday(date);
   const roster = useReports(start);
-  const [filter, setFilter] = useState<TableFilter>({});
+  const [filter, setFilter] = useTableFilter('my-team');
   const [search, setSearch] = useState('');
   const [sort, setSort] = useState<SortSpec>({ key: 'name', direction: 'asc' });
   const { width } = useResponsive();
@@ -137,7 +146,7 @@ function Roster({ session }: { session: SessionInfo }) {
           />
         </View>
       </View>
-      <GridTable
+      <GridTable tools={{id:'my-team',area:'people'}}
         rows={rows}
         rowKey={(p) => p.userId}
         caption={i.t('desk.team')}
@@ -217,6 +226,9 @@ export function ReportProfile({ id, session, period }: { id: string; session: Se
   const current = monday(today);
   const [start, setStart] = useState<DateKey>(() => (period && isDateKey(period) && monday(period) === period ? period : current));
   const [tab, setTab] = useState<Section>('schedule');
+  const l=useCopy();
+  const [selected,choose]=useState<DateKey>();
+  const [notice,notify]=useState('');
   const roster = useReports(start);
   const employee = roster.data?.find((p) => p.userId === id);
   const lead = ['manager', 'supervisor'].includes(session.role);
@@ -263,8 +275,12 @@ export function ReportProfile({ id, session, period }: { id: string; session: Se
           ]}
         />
       )}
-      {tasks && tab === 'tasks' && <ReportTasks report={p} roster={roster.data ?? []} />}
-      {(tab === 'schedule' || tab === 'time') && (
+      {tasks && tab === 'tasks' && <>
+        <ReportTasks report={p} roster={roster.data ?? []} />
+        {(lead||session.role==='owner')&&<Button variant="outlined" title={l('Performance reviews','Evaluaciones de desempeño','Pagsusuri ng pagganap')}
+          onPress={()=>router.push({pathname:'/more/performance',params:{user:p.userId}} as Href)}/>}
+      </>}
+      {(tab === 'schedule' || tab === 'time'||tab==='audits') && (
         <WeekPicker start={start} latest={tab === 'schedule' ? addDays(current, 364) : current} onChange={setStart} />
       )}
       {tab === 'schedule' && (
@@ -275,7 +291,11 @@ export function ReportProfile({ id, session, period }: { id: string; session: Se
               [i.t('filters.level'), i.t(p.depth === 1 ? 'desk.direct' : 'desk.indirect')],
             ]}
           />
-          <GridTable
+          {lead&&<Text variant="footnote" color="textSecondary">{l('Select a date to review working hours or issue a time adjustment.','Seleccione una fecha para revisar horas o emitir un ajuste.','Pumili ng petsa upang suriin o baguhin ang oras.')}</Text>}
+          {!!notice&&<Notice>{notice}</Notice>}
+          {lead&&selected&&<ScheduleDayPanel name={p.name} user={p.userId} date={selected} close={()=>choose(undefined)} onDone={msg=>{choose(undefined);notify(msg)}}/>}
+          <GridTable<Day> tools={{id:'my-team-schedule',area:'time'}}
+            {...(lead?{onRowPress:(d:Day)=>{choose(d.date);notify('')},rowLabel:(d:Day)=>[p.name,d.date,shift(d,zone,i)].join(', ')}:{})}
             rows={p.days}
             rowKey={(d) => d.date}
             caption={i.t('tabs.schedule')}
@@ -308,7 +328,11 @@ export function ReportProfile({ id, session, period }: { id: string; session: Se
         <ScheduleEdit employee={p} zone={zone} reload={() => void roster.refetch()} />
       )}
       {lead && tab === 'time' && <ReportTime key={start} person={p} start={start} today={today} zone={zone} />}
-      {lead && tab === 'audits' && <ReportAudits id={p.userId} />}
+      {lead && tab === 'audits' && <>
+        <HoursTable query={{userId:p.userId,from:start,to:addDays(start,6)}} name={p.name}/>
+        <Text variant="headline">{l('Completed audits','Auditorías terminadas','Tapos na pagsusuri')}</Text>
+        <ReportAudits id={p.userId} />
+      </>}
     </Screen>
   );
 }
@@ -342,6 +366,7 @@ function ReportTime({ person, start, today, zone }: { person: TeamReport; start:
 }
 
 function ReportAudits({ id }: { id: string }) {
+  const [selected,choose]=useState('');
   const i = useI18n();
   const viewer = useViewerKey();
   const query = useQuery({
@@ -356,8 +381,11 @@ function ReportAudits({ id }: { id: string }) {
   if (query.isError) return <ErrorState onRetry={() => void query.refetch()} />;
   if (!query.data) return <LoadingBlock />;
   const rows = query.data.filter((r) => r.scope === 'team' && r.userId === id);
-  return (
-    <GridTable
+  const record=rows.find(r=>selected===r.periodStart+r.revision);
+  return (<>
+    <GridTable tools={{id:'my-team-audit',area:'time'}}
+      onRowPress={r=>choose(r.periodStart+r.revision)}
+      rowLabel={r=>r.periodStart+' – '+r.periodEnd+' · R'+r.revision}
       caption={i.t('desk.audits')}
       rows={rows}
       rowKey={(r) => r.periodStart + r.revision}
@@ -406,6 +434,10 @@ function ReportAudits({ id }: { id: string }) {
         },
       ]}
     />
+    {record&&<RecordPanel wide title={record.name} close={()=>choose('')}>
+      <HoursTable name={record.name} query={{userId:id,from:record.periodStart as DateKey,to:record.periodEnd as DateKey,revision:record.revision}}/>
+    </RecordPanel>}
+    </>
   );
 }
 

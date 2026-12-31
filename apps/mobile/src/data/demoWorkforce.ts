@@ -30,7 +30,9 @@ interface WorkforceSource {
   person(id: UserId): DirectoryPerson;
   members: ReadonlyMap<UserId, OrgMember>;
   sessions(p: DirectoryPerson, start: DateKey, end: DateKey): readonly WorkSession[];
+  effectiveSessions(p: DirectoryPerson, start: DateKey, end: DateKey): readonly WorkSession[];
   status(userId: UserId, period: DateKey): TimesheetStatus;
+  checkRanges(user: UserId, date: DateKey, delta: number, ranges: NonNullable<AdjustmentInput['ranges']>): void;
   today(): DateKey;
   now(): Date;
   nextId(prefix: string): string;
@@ -50,7 +52,9 @@ export function demoWorkforce(src: WorkforceSource) {
   const changes: Revision[] = [];
   const scope = (me: DirectoryPerson, employee: UserId) =>
     timeAuthority(me.id, employee, src.members) ??
-    (me.role === 'payroll' && src.members.has(me.id) && src.members.has(employee) ? { depth: -1, mode: 'view' as const } : undefined);
+    (me.role === 'payroll' && src.members.has(me.id) && src.members.has(employee)
+      ? { depth: -1, mode: 'view' as const }
+      : undefined);
   const forWeek = (uid: UserId, start: DateKey) =>
     changes.filter((c) => c.row.userId === uid && c.row.workDate >= start && c.row.workDate <= addDays(start, 6));
   const delta = (uid: UserId, date: DateKey) =>
@@ -62,12 +66,15 @@ export function demoWorkforce(src: WorkforceSource) {
     const logs = sessions.filter((s) => s.workDate === date);
     const closed = logs.filter((s) => s.clockOut !== undefined);
     const open = closed.length !== logs.length;
+    const adjusted =
+      !open && changes.some(({ row }) => row.userId === p.id && row.workDate === date && row.status === 'approved' && row.ranges);
+    const active = adjusted ? src.effectiveSessions(p, date, date) : logs;
     const totals = closed.map((s) => sessionTotals(s, src.now()));
     return {
       date,
       open,
-      firstIn: logs[0]?.clockIn ?? null,
-      lastOut: open ? null : (closed.at(-1)?.clockOut ?? null),
+      firstIn: active[0]?.clockIn ?? null,
+      lastOut: open ? null : (active.at(-1)?.clockOut ?? null),
       workedMinutes: totals.reduce((n, x) => n + Math.floor(x.workedMs / 60000), 0),
       breakMinutes: totals.reduce((n, x) => n + Math.floor(x.breakMs / 60000), 0),
       adjustmentMinutes: delta(p.id, date),
@@ -89,6 +96,8 @@ export function demoWorkforce(src: WorkforceSource) {
   return {
     delta,
     forWeek,
+    changes: (id: UserId, start: DateKey, end: DateKey) =>
+      changes.filter((c) => c.row.userId === id && c.row.workDate >= start && c.row.workDate <= end),
     scope,
     week(start: DateKey): WorkWeek[] {
       requireWeek(start);
@@ -115,7 +124,11 @@ export function demoWorkforce(src: WorkforceSource) {
       const me = src.actor();
       return changes
         .filter((c) => scope(me, c.row.userId))
-        .map((c) => ({ ...c.row, canDecide: canDecide(me, c) }))
+        .map((c) => ({
+          ...c.row,
+          ...(c.row.ranges ? { ranges: c.row.ranges.map((s) => ({ ...s })) } : {}),
+          canDecide: canDecide(me, c),
+        }))
         .reverse();
     },
     issue(input: AdjustmentInput): string {
@@ -126,7 +139,13 @@ export function demoWorkforce(src: WorkforceSource) {
       const reason = input.reason.trim();
       const old = changes.find((c) => c.author === me.id && c.key === key)?.row;
       if (old) {
-        if (old.userId === userId && old.workDate === workDate && old.deltaMinutes === deltaMinutes && old.reason === reason)
+        if (
+          old.userId === userId &&
+          old.workDate === workDate &&
+          old.deltaMinutes === deltaMinutes &&
+          old.reason === reason &&
+          JSON.stringify(old.ranges) === JSON.stringify(input.ranges)
+        )
           return old.id;
         throw new ApiError('conflict', 'That request has already been used.');
       }
@@ -136,6 +155,7 @@ export function demoWorkforce(src: WorkforceSource) {
       if (changes.some((c) => c.row.userId === userId && c.row.workDate === workDate && c.row.status === 'pending')) {
         throw new ApiError('conflict', 'An adjustment is already pending for this day.');
       }
+      if (input.ranges) src.checkRanges(userId, workDate, deltaMinutes, input.ranges);
       const direct = mode === 'direct';
       const timestamp = src.now().toISOString();
       const id = src.nextId('adj');
@@ -148,6 +168,7 @@ export function demoWorkforce(src: WorkforceSource) {
           name: src.person(userId).name,
           workDate,
           deltaMinutes,
+          ...(input.ranges ? { ranges: input.ranges.map((s) => ({ ...s })) } : {}),
           reason,
           direct,
           status: direct ? 'approved' : 'pending',
@@ -171,6 +192,7 @@ export function demoWorkforce(src: WorkforceSource) {
       if (decision === 'approve') {
         if (timeAuthority(item.author, item.row.userId, src.members)?.mode !== 'submit') throw denied();
         checkChange(item.row.userId, item.row.workDate, item.row.deltaMinutes);
+        if (item.row.ranges) src.checkRanges(item.row.userId, item.row.workDate, item.row.deltaMinutes, item.row.ranges);
       }
       item.row = {
         ...item.row,

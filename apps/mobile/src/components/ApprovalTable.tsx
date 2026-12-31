@@ -1,5 +1,8 @@
+import { BatchApprovals } from './BatchApprovals';
+import { rangeText } from './HourDetail';
+import { useTableFilter } from '@/state/listViews';
 import { TableFilters } from '@/components/TableFilters';
-import { includesRow, reportingFields, type TableFilter } from '@/data/tableFilters';
+import { includesRow, reportingFields } from '@/data/tableFilters';
 import { addDays, localDateKey, type ApprovalStatus, type DateKey, type SortSpec } from '@nforce/core';
 import { router } from 'expo-router';
 import { useState } from 'react';
@@ -83,7 +86,7 @@ export function ApprovalQueue({ preview = false }: { preview?: boolean }) {
   const changes = useAdjustments(canReview);
   const [scope, setScope] = useState<'action' | 'all'>('action');
   const [filter, setFilter] = useState('');
-  const [criteria, setCriteria] = useState<TableFilter>({});
+  const [criteria, setCriteria] = useTableFilter(preview?'approval-preview':'approvals');
   const directory = useDirectory(!preview && canReview);
   const lookup = reportingFields(directory.isError ? [] : (directory.data ?? []));
   const fields = (row: Review) => {
@@ -104,7 +107,7 @@ export function ApprovalQueue({ preview = false }: { preview?: boolean }) {
     ...(changes.isError ? [] : (changes.data ?? [])).filter((c) => c.userId !== session?.user.id).map((c) => changeRow(c, i)),
   ];
   const needsAction = rows.filter((r) => r.canDecide);
-  const active = (scope === 'all' ? rows : needsAction).filter((row) => includesRow(fields(row), criteria));
+  const active = preview?needsAction:(scope === 'all' ? rows : needsAction).filter((row) => includesRow(fields(row), criteria));
   const { isDesktop } = useResponsive();
   const t = useTheme();
   if (!session || (canReview && (requests.isLoading || changes.isLoading))) return <LoadingBlock rows={3} height={58} />;
@@ -326,7 +329,9 @@ function ReviewTable({
   return (
     <View style={{ gap: 12 }}>
       {notice ? <Notice>{notice}</Notice> : null}
-      <GridTable
+      {!preview&&!mine&&session.data&&<BatchApprovals key={session.data.organization.id+'|'+session.data.user.id}
+        viewer={session.data.user.id} visible={list} done={setNotice}/>}
+      <GridTable tools={{id:'approvals',area:'approvals'}}
         columns={cols}
         rows={preview ? list.slice(0, 5) : list}
         rowKey={(r) => r.key}
@@ -411,6 +416,7 @@ function ReviewDetails({ row, close, onDone }: { row: Review; close: () => void;
             ? ([
                 [i.t('field.date'), i.date(c.workDate)],
                 [i.t('field.requester'), c.issuedBy],
+                ...(c.ranges?[[i.t('field.hours')+' · '+zone,c.ranges.map(s=>rangeText(s,c.workDate,zone)).join('\n')] as const]:[]),
               ] as const)
             : []),
           ...(payload?.kind === 'correction' && payload.requestedAt
@@ -427,7 +433,7 @@ function ReviewDetails({ row, close, onDone }: { row: Review; close: () => void;
         </Text>
       )}
       {item && (
-        <GridTable
+        <GridTable tools={{id:'time-history',area:'time'}}
           columns={[
             {
               key: 'step',

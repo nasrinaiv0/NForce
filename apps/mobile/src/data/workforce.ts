@@ -1,3 +1,4 @@
+import {correctionRanges,type TimeSpan} from './hourLedger';
 import { UserId, addDays, isDateKey, isoWeekday, type DateKey } from '@nforce/core';
 import { z } from 'zod';
 
@@ -47,6 +48,7 @@ const adjustment = z.object({
   decidedBy: z.string().nullable(),
   decidedAt: timestamp.nullable(),
   decisionReason: z.string().nullable(),
+  ranges: correctionRanges.optional(),
   direct: z.boolean(),
   canDecide: z.boolean(),
 });
@@ -58,6 +60,7 @@ export interface AdjustmentInput {
   readonly userId: UserId;
   readonly workDate: DateKey;
   readonly deltaMinutes: number;
+  readonly ranges?: TimeSpan[];
   readonly reason: string;
   /** Stable through retries, scoped to the author within their workspace. */
   readonly key: string;

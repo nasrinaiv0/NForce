@@ -122,7 +122,7 @@ export default function TeamScreen() {
       ) : rows.length === 0 ? (
         <EmptyState icon="team" title={i18n.t('list.noMatches')} />
       ) : isDesktop ? (
-        <DataTable columns={columns} rows={rows} rowKey={(m) => m.person.id} sort={list.sort} onSort={list.setSort} onRowPress={open} rowLabel={(m) => `${m.person.name}, ${i18n.t(`team.status.${m.status}`)}`} />
+        <DataTable tools={{id:'team',area:'time'}} columns={columns} rows={rows} rowKey={(m) => m.person.id} sort={list.sort} onSort={list.setSort} onRowPress={open} rowLabel={(m) => `${m.person.name}, ${i18n.t(`team.status.${m.status}`)}`} />
       ) : (
         <ListSection footer={i18n.t('team.scopeFooter')}>
           {rows.map((m, idx) => (

@@ -1,6 +1,8 @@
+import { HourViewport } from './HourViewport';
+import { TableTools, type ToolsConfig } from './TableTools';
 import type { SortSpec } from '@nforce/core';
 import type { ReactNode } from 'react';
-import { ScrollView, StyleSheet, View, type StyleProp, type ViewStyle } from 'react-native';
+import { Platform, ScrollView, StyleSheet, View, type StyleProp, type ViewStyle } from 'react-native';
 
 import { useTheme } from '@/design/theme';
 import { Icon } from './Icon';
@@ -25,20 +27,7 @@ export interface GridColumn<T> {
  * minimum width; on narrow screens the table scrolls horizontally instead of
  * squeezing numbers. Rows can be tinted (e.g. rest days, today) and pressed.
  */
-export function GridTable<T>({
-  columns,
-  rows,
-  rowKey,
-  onRowPress,
-  rowLabel,
-  rowTint,
-  showFooter = false,
-  caption,
-  emptyLabel,
-  style,
-  sort,
-  onSort,
-}: {
+type Props<T> = {
   columns: readonly GridColumn<T>[];
   rows: readonly T[];
   rowKey: (row: T) => string;
@@ -53,18 +42,79 @@ export function GridTable<T>({
   /** Current sort; headers with a `sortKey` become sort buttons. */
   sort?: SortSpec;
   onSort?: (s: SortSpec) => void;
-}) {
+  tools?: ToolsConfig;
+  /** Keep the date and schedule visible while scanning wide hour tables on web. */
+  freezeFirst?: boolean;
+  tallHeader?: boolean;
+};
+export function GridTable<T>(props: Props<T>) {
+  return props.tools ? (
+    <TableTools tools={props.tools} columns={props.columns} count={props.rows.length}>
+      {(columns) => <BaseTable {...props} columns={columns} />}
+    </TableTools>
+  ) : (
+    <BaseTable {...props} />
+  );
+}
+function BaseTable<T>({
+  columns,
+  rows,
+  rowKey,
+  onRowPress,
+  rowLabel,
+  rowTint,
+  showFooter = false,
+  caption,
+  emptyLabel,
+  style,
+  sort,
+  onSort,
+  freezeFirst,
+  tallHeader,
+}: Props<T>) {
   const t = useTheme();
-  const minWidth = columns.reduce((n, c) => n + c.width, 0);
-  const cell = (c: GridColumn<T>) => [styles.cell, { flexGrow: c.width, flexBasis: c.width, minWidth: c.width }, c.align === 'right' ? styles.right : c.align === 'center' ? styles.center : undefined];
+  const minWidth = columns.reduce((n, c) => n + c.width, 16); // Include both 8pt row insets.
+  const frozen = Platform.OS === 'web' && !!freezeFirst;
+  const cell = (c: GridColumn<T>, bg = t.colors.fill) => [
+    styles.cell,
+    frozen && c === columns[0]
+      ? ({
+          position: 'sticky',
+          left: 0,
+          zIndex: 2,
+          backgroundColor: bg,
+          alignSelf: 'stretch',
+          borderRightWidth: 1,
+          borderRightColor: t.colors.separator,
+        } as unknown as ViewStyle)
+      : undefined,
+    { flexGrow: c.width, flexBasis: c.width, minWidth: c.width },
+    c.align === 'right' ? styles.right : c.align === 'center' ? styles.center : undefined,
+  ];
 
+  const pinned = frozen && tallHeader;
   const header = (
-    <View style={[styles.row, styles.header, { backgroundColor: t.colors.fill, borderBottomColor: t.colors.separator }]} role="row">
+    <View
+      style={[
+        styles.row,
+        styles.header,
+        pinned && ({ position: 'sticky', top: 0, zIndex: 4 } as unknown as ViewStyle),
+        tallHeader && { minHeight: 58 },
+        { backgroundColor: t.colors.fill, borderBottomColor: t.colors.separator },
+      ]}
+      role="row"
+    >
       {columns.map((c) => {
         const active = c.sortKey !== undefined && sort?.key === c.sortKey;
         const label = (
           <View style={[styles.headerInner, c.align === 'right' && styles.headerRight]}>
-            <Text variant="caption" weight="700" color={active ? 'primary' : 'textSecondary'} numberOfLines={2} style={styles.headerText}>
+            <Text
+              variant="caption"
+              weight="700"
+              color={active ? 'primary' : 'textSecondary'}
+              numberOfLines={tallHeader ? 3 : 2}
+              style={styles.headerText}
+            >
               {c.title}
             </Text>
             {active && <Icon name={sort?.direction === 'asc' ? 'arrowUp' : 'arrowDown'} size={11} color={t.colors.primary} />}
@@ -80,7 +130,11 @@ export function GridTable<T>({
                 accessibilityLabel={`${c.title}${active ? `, ${sort?.direction === 'asc' ? '↑' : '↓'}` : ''}`}
                 onPress={() => {
                   const key = c.sortKey as string;
-                  onSort(active && sort !== undefined ? { key, direction: sort.direction === 'asc' ? 'desc' : 'asc' } : { key, direction: c.align === 'right' ? 'desc' : 'asc' });
+                  onSort(
+                    active && sort !== undefined
+                      ? { key, direction: sort.direction === 'asc' ? 'desc' : 'asc' }
+                      : { key, direction: c.align === 'right' ? 'desc' : 'asc' },
+                  );
                 }}
               >
                 {label}
@@ -97,15 +151,23 @@ export function GridTable<T>({
   const body = rows.map((row, i) => {
     const tint = rowTint?.(row);
     const content = (
-      <View role="row"
+      <View
+        role="row"
         style={[
-          styles.row, {minHeight:t.density==='compact'?46:58},
+          styles.row,
+          { minHeight: t.density === 'compact' ? 46 : 58 },
           tint !== undefined && { backgroundColor: tint },
-          (i < rows.length - 1 || showFooter) && { borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: t.colors.separator },
+          (i < rows.length - 1 || showFooter) && {
+            borderBottomWidth: StyleSheet.hairlineWidth,
+            borderBottomColor: t.colors.separator,
+          },
         ]}
       >
         {columns.map((c) => (
-          <View role="cell" key={c.key} style={cell(c)}>
+          <View role="cell" key={c.key} style={cell(c, t.colors.surface)}>
+            {frozen && c === columns[0] && tint && (
+              <View pointerEvents="none" style={[StyleSheet.absoluteFill, { backgroundColor: tint }]} />
+            )}
             {c.render(row)}
           </View>
         ))}
@@ -116,14 +178,38 @@ export function GridTable<T>({
         {content}
       </View>
     ) : (
-      <Touchable key={rowKey(row)} onPress={() => onRowPress(row)} feedback="highlight" accessibilityRole="button" accessibilityLabel={rowLabel?.(row)}>
+      <Touchable
+        key={rowKey(row)}
+        onPress={() => onRowPress(row)}
+        feedback="highlight"
+        // A clipped press target becomes a separate scroll container on the web
+        // and stops the row's date from sticking to the table's left edge.
+        borderlessRipple={frozen}
+        accessibilityRole="button"
+        accessibilityLabel={rowLabel?.(row)}
+      >
         {content}
       </Touchable>
     );
   });
 
   const footer = showFooter ? (
-    <View role="row" style={[styles.row, styles.footer, { backgroundColor: t.colors.fill }]}>
+    <View
+      role="row"
+      style={[
+        styles.row,
+        styles.footer,
+        pinned &&
+          ({
+            position: 'sticky',
+            bottom: 0,
+            zIndex: 3,
+            borderTopWidth: 1,
+            borderTopColor: t.colors.separator,
+          } as unknown as ViewStyle),
+        { backgroundColor: t.colors.fill },
+      ]}
+    >
       {columns.map((c) => (
         <View role="cell" key={c.key} style={cell(c)}>
           {c.footer ?? null}
@@ -132,21 +218,39 @@ export function GridTable<T>({
     </View>
   ) : null;
 
+  const grid = (
+    <View style={{ minWidth, flexGrow: 1 }} role="table" accessibilityLabel={caption}>
+      {header}
+      {rows.length === 0 && emptyLabel !== undefined ? (
+        <Text variant="subhead" color="textSecondary" style={{ padding: t.space.lg }}>
+          {emptyLabel}
+        </Text>
+      ) : (
+        body
+      )}
+      {footer}
+    </View>
+  );
   return (
-    <View style={[{ backgroundColor: t.colors.surface, borderRadius: t.shape.card, overflow: 'hidden', borderColor:t.colors.separator, borderWidth:1 }, style]}>
-      <ScrollView horizontal showsHorizontalScrollIndicator bounces={false} contentContainerStyle={{ flexGrow: 1 }}>
-        <View style={{ minWidth, flexGrow: 1 }} role="table" accessibilityLabel={caption}>
-          {header}
-          {rows.length === 0 && emptyLabel !== undefined ? (
-            <Text variant="subhead" color="textSecondary" style={{ padding: t.space.lg }}>
-              {emptyLabel}
-            </Text>
-          ) : (
-            body
-          )}
-          {footer}
-        </View>
-      </ScrollView>
+    <View
+      style={[
+        {
+          backgroundColor: t.colors.surface,
+          borderRadius: t.shape.card,
+          overflow: 'hidden',
+          borderColor: t.colors.separator,
+          borderWidth: 1,
+        },
+        style,
+      ]}
+    >
+      {pinned ? (
+        <HourViewport>{grid}</HourViewport>
+      ) : (
+        <ScrollView horizontal showsHorizontalScrollIndicator bounces={false} contentContainerStyle={{ flexGrow: 1 }}>
+          {grid}
+        </ScrollView>
+      )}
     </View>
   );
 }
@@ -155,7 +259,14 @@ export function GridTable<T>({
 export function NumCell({ value, strong = false, tone }: { value: string; strong?: boolean; tone?: string }) {
   const zero = value === '0m' || value === '—' || value === '';
   return (
-    <Text variant="subhead" tabular weight={strong ? '700' : '500'} color={zero ? 'textTertiary' : undefined} style={tone !== undefined && !zero ? { color: tone } : undefined} numberOfLines={1}>
+    <Text
+      variant="subhead"
+      tabular
+      weight={strong ? '700' : '500'}
+      color={zero ? 'textTertiary' : undefined}
+      style={tone !== undefined && !zero ? { color: tone } : undefined}
+      numberOfLines={1}
+    >
       {value === '0m' || value === '' ? '—' : value}
     </Text>
   );

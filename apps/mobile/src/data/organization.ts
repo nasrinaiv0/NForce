@@ -1,4 +1,5 @@
 import { ROLE_TEMPLATES, type RoleTemplate } from '@nforce/core';
+import { profileControls } from './roleProfiles';
 import { z } from 'zod';
 
 export const colors = { navy: '#102336', teal: '#083F42', plum: '#392743', forest: '#183D31', slate: '#283548' };
@@ -37,7 +38,7 @@ const logo = z
       /^data:image\/jpeg;base64,\/9j\/[A-Za-z0-9+/]+={0,2}$/.test(v),
   );
 const brand = z.object({ name: text(200), logo, color: z.enum(['navy', 'teal', 'plum', 'forest', 'slate']) }).strict();
-export const identitySchema = brand.extend({ sales, blocked: z.array(operation) });
+export const identitySchema = brand.extend({ sales, blocked: z.array(operation), profileName: text(64).optional(), limits:z.array(z.enum(profileControls)).optional() });
 export const profileSchema = brand.extend({
   name,
   legalName: text(150),

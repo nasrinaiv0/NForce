@@ -52,9 +52,21 @@ function useRefreshTime() {
   const qc = useQueryClient();
   return () =>
     Promise.all(
-      ['weekly-time', 'time-adjustments', 'timesheet', 'team', 'payroll', 'notifications', 'admin'].map((key) =>
-        qc.invalidateQueries({ queryKey: [...keys.all, key] }),
-      ),
+      [
+        'weekly-time',
+        'time-adjustments',
+        'working-hours',
+        'payroll-audits',
+        'timesheet',
+        'attendance',
+        'attendance-report',
+        'team-pulse',
+        'executive-report',
+        'team',
+        'payroll',
+        'notifications',
+        'admin',
+      ].map((key) => qc.invalidateQueries({ queryKey: [...keys.all, key] })),
     );
 }
 

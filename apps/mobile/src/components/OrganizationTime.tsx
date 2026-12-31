@@ -80,7 +80,7 @@ export function OrganizationTime({ compact = false, personal }: { compact?: bool
         </Text>
       </View>
       {rows ? (
-        <GridTable
+        <GridTable tools={{id:'organization-time',area:'reports'}}
           caption={i.t('home.orgMetrics')}
           rows={rows}
           rowKey={(r) => r.start}

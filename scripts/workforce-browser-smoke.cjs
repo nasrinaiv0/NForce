@@ -14,7 +14,7 @@ fs.mkdirSync(out, {recursive:true});
     for (const width of [1440,390,320]) {
       const page = await browser.newPage({viewport:{width,height:width>600?940:844},locale:'en-US',reducedMotion:'reduce'});
       page.setDefaultTimeout(12000);
-      await page.clock.setFixedTime(new Date('2026-12-28T05:00:00Z'));
+      await page.clock.install({time: new Date('2026-12-28T05:00:00Z')});
       page.on('pageerror', e=>{console.log(e.message);errors.push(e.message);});
       page.on('console', m=>{ if(m.type()==='error') errors.push(m.text()); });
       await page.route('**/*', async r=>{
@@ -34,10 +34,15 @@ fs.mkdirSync(out, {recursive:true});
         assert.deepEqual(errors, []);
       };
       const button = name=>page.getByRole('button',{name,exact:typeof name==='string'}).last();
-      const buttonCount=name=>page.getByRole('button',{name}).count();
+      const approvalRow=name=>page.getByRole('table',{name:'Approval requests',exact:true}).filter({visible:true}).last().getByRole('button',{name});
       const text = name=>page.getByText(name,{exact:typeof name==='string'}).last();
       const nav = async name=>{
-        if (width<600) await text('More').click();
+        if (width<600) {
+          await text('More').click();
+          await page.waitForURL(/\/more\/?$/);
+          await page.getByRole('button',{name:'Settings',exact:true}).last().waitFor();
+          await page.evaluate(()=>Promise.all(document.getAnimations().filter(a=>a.effect?.getComputedTiming().endTime<1500).map(a=>a.finished.catch(()=>{}))));
+        }
         await page.getByRole(width<600?'button':'link',{name:new RegExp('^'+name+'(,|$)')}).first().click();
       };
       await page.goto(origin, {waitUntil:'domcontentloaded'});
@@ -68,7 +73,9 @@ fs.mkdirSync(out, {recursive:true});
       await page.getByPlaceholder('Search people, types, dates…').waitFor();
       await snapshot('approvals');
       const fill = (label,value)=>page.getByLabel(label,{exact:true}).last().fill(value);
-      const corrections=await buttonCount(/Diego Ramos.*Correction/);
+      const correctionRow=approvalRow(/Diego Ramos.*Correction/);
+      await correctionRow.first().waitFor();
+      const corrections=await correctionRow.count();
       await button('Filters').click();
       await fill('Name','Sam');
       await fill('Manager','Maya');
@@ -79,10 +86,12 @@ fs.mkdirSync(out, {recursive:true});
       await snapshot('filters');
       await button('Apply filters').click();
       await button(/Sam Okafor.*Timesheet/).waitFor();
-      assert.equal(await buttonCount(/Diego Ramos.*Correction/),corrections-1);
+      await correctionRow.first().waitFor({state:'hidden'});
+      assert.equal(await correctionRow.count(),0);
       await button('Filters').click();
       await button('Clear filters').click();
-      assert.equal(await buttonCount(/Diego Ramos.*Correction/),corrections);
+      await correctionRow.first().waitFor();
+      assert.equal(await correctionRow.count(),corrections);
       assert.equal(await button('Endorse').count(),0);
       await button(/Sam Okafor.*Timesheet/).click();
       await button('Endorse').waitFor();
@@ -129,6 +138,8 @@ fs.mkdirSync(out, {recursive:true});
         await snapshot('approved');
       }
       await nav('Payroll audits');
+      await page.getByRole('tab',{name:'Working hours',exact:true}).last().waitFor();
+      await page.getByRole('tab',{name:'Completed audits',exact:true}).last().click();
       await button(/Jordan Lee.*Verified/).waitFor();
       await snapshot('audits');
       await button('Filters').click();
@@ -149,7 +160,7 @@ fs.mkdirSync(out, {recursive:true});
       if (width === 1440) {
         const staff = await browser.newPage({ viewport: { width, height: 940 }, locale: 'en-US', reducedMotion: 'reduce' });
         staff.setDefaultTimeout(12000);
-        await staff.clock.setFixedTime(new Date('2026-12-28T05:00:00Z'));
+        await staff.clock.install({time: new Date('2026-12-28T05:00:00Z')});
         await staff.addInitScript(() => localStorage.setItem('nforce.preferences.v2', JSON.stringify({
           backend: 'demo', persona: 'staff', locale: 'en', reduceMotion: true
         })));

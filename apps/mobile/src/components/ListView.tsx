@@ -1,3 +1,4 @@
+import { ViewSchema } from '@/data/savedViews';
 import {
   OPERATORS,
   VALUELESS,
@@ -20,7 +21,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { useTheme } from '@/design/theme';
 import { useI18n, type I18n } from '@/i18n';
-import { saveListView, useListViewState, type ListView } from '@/state/listViews';
+import { usePageView, type ListView } from '@/state/listViews';
 import { Button } from './Button';
 import { Chip, SegmentedControl } from './Controls';
 import { Icon } from './Icon';
@@ -69,13 +70,13 @@ export interface ListViewState<T> {
 }
 
 export function useListView<T>(config: ListViewConfig<T>): ListViewState<T> {
-  const view = useListViewState(config.id);
+  const {list:view,update} = usePageView(config.id);
   const [search, setSearch] = useState('');
   const sortable = config.fields.filter((f) => f.sortable !== false).map((f) => f.key);
   const sort = view.sort !== undefined && sortable.includes(view.sort.key) ? view.sort : config.defaultSort;
   const quickValues = (config.quickFilters ?? []).map((q) => q.value);
   const quick = view.quick !== undefined && quickValues.includes(view.quick) ? view.quick : (quickValues[0] ?? '');
-  const save = (patch: Partial<ListView>) => saveListView(config.id, { ...view, ...patch });
+  const save = (patch: Partial<ListView>) => update({ list:ViewSchema.parse({ ...view, ...patch }) });
   const accessors = useMemo(() => accessorsFor(config.fields), [config.fields]);
 
   const apply = (items: readonly T[]): T[] => {

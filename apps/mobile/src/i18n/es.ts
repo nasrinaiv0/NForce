@@ -1,6 +1,10 @@
 import type { Messages } from './en';
 
 export const es: Messages = {
+  'desk.planner': 'Planificación de turnos',
+  'desk.security': 'Seguridad',
+  'desk.hr': 'Gestión de personal',
+  'desk.hrPersonal': 'Mis registros de RR. HH.',
   'desk.people': "Empleado",
   'desk.review': "Revisar",
   'desk.inbox': "Por revisar",

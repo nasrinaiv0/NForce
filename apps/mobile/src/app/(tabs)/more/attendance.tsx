@@ -203,7 +203,7 @@ function PeopleBreakdown({ report, i18n, isDesktop }: { report: AttendanceReport
       {rows.length === 0 ? (
         <EmptyState icon="search" title={i18n.t('list.noMatches')} />
       ) : isDesktop ? (
-        <DataTable columns={columns} rows={rows} rowKey={(p) => p.person.id} sort={list.sort} onSort={list.setSort} onRowPress={open} rowLabel={(p) => `${p.person.name}, ${pct(i18n, p.metrics.attendanceRate)}`} />
+        <DataTable tools={{id:'attendance-people',area:'reports'}} columns={columns} rows={rows} rowKey={(p) => p.person.id} sort={list.sort} onSort={list.setSort} onRowPress={open} rowLabel={(p) => `${p.person.name}, ${pct(i18n, p.metrics.attendanceRate)}`} />
       ) : (
         <ListSection>
           {rows.map((p, idx) => (

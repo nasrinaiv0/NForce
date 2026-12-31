@@ -127,7 +127,7 @@ export function TimesheetTable({ sheet, i18n, timeZone }: { sheet: TimesheetView
   return (
     <>
       <ListControls state={list} searchPlaceholder={i18n.t('list.search')} resultCount={days.length} />
-      <GridTable
+      <GridTable tools={{id:'timesheet-days',area:'time'}}
       columns={columns}
       rows={days}
       sort={list.sort}

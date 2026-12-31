@@ -145,6 +145,15 @@ select pg_temp.expect((select public.payroll_audits(pg_temp.org9(71),pg_temp.u(7
   jsonb_build_object('organizationId',pg_temp.org9(71),'actorId',pg_temp.u(7),'scope','team','periodStart',null,
     'rows',jsonb_build_array(base||'{"scope":"team"}'::jsonb),'next',null) from safe_result),
   'indirect cross-department manager sees only the allowlisted result');
+create temp table scoped_hours as select public.working_hours(pg_temp.org9(71),pg_temp.u(2),'2026-02-01','2026-02-28',1) h;
+select pg_temp.expect((select h->>'mode'='view' and jsonb_array_length(h->'days')=28 and
+  (select bool_and((day->>'locked')::boolean) from jsonb_array_elements(h->'days') day) and
+  (select sum((seg->'final'->>'seconds')::numeric) from jsonb_array_elements(h->'days') day
+     cross join jsonb_array_elements(day->'work') seg)=576000 and
+  h::text!~*'(gross|cents|withholding|privateNote|amount|factor|multiplier|taxable|payLines|salary|reference)'
+  from scoped_hours),'every daily hour reconciles to the frozen month and includes no pay information');
+select pg_temp.denied($$select public.working_hours(pg_temp.org9(71),pg_temp.u(2),'2026-02-01','2026-02-28',2)$$,'42501','revision must match');
+select pg_temp.denied($$select public.working_hours(pg_temp.org9(71),pg_temp.u(2),'2026-02-01','2026-02-27',1)$$,'42501','period must match');
 reset role;
 
 savepoint hierarchy;
@@ -153,6 +162,7 @@ select pg_temp.expect(pg_temp.audit_rows(7)='[]','suspended intermediary breaks 
 rollback to hierarchy;
 update public.memberships set reports_to=pg_temp.member_id(8) where id=pg_temp.member_id(2);
 select pg_temp.expect(pg_temp.audit_rows(7)='[]','former manager loses access after transfer');
+select pg_temp.denied($$select public.working_hours(pg_temp.org9(71),pg_temp.u(2),'2026-02-01','2026-02-28',1)$$,'42501','former manager loses daily hours');
 select set_config('request.jwt.claim.sub',pg_temp.u(8)::text,true);
 select pg_temp.expect(pg_temp.audit_rows(8)->0->>'scope'='team','new manager gains the scoped result');
 rollback to hierarchy;

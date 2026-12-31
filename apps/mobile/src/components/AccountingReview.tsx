@@ -1,8 +1,11 @@
+import {PaymentChecks} from './PaymentChecks';
 import { addDays, localDateKey, type DateKey } from '@nforce/core';
 import { useQuery } from '@tanstack/react-query';
 import { useState } from 'react';
 import { View } from 'react-native';
 
+import { PostingReview } from './PostingReview';
+import { WeekReviewPanel } from './WeekReviewPanel';
 import { PayrollDisputeDashboard } from '@/components/PayrollDisputeDashboard';
 import { PayrollManagementSummary } from '@/components/PayrollManagementSummary';
 import { AccountingReleaseGate } from '@/components/AccountingReleaseGate';
@@ -74,6 +77,12 @@ export function AccountingReview({ scope, requestedUser, requestedPeriod }: {
           <Button title={message.later} disabled={addDays(period, 7) > today} size="small" variant="tonal" onPress={() => setChosen(addDays(period, 7))} />
         </View>
       </Card>
+      {scope === 'organization' && enabled && <WeekReviewPanel period={period} scope="payroll" />}
+      {scope === 'organization' && enabled && user && organization && (
+        <PostingReview period={period} userId={user} organizationId={organization} />
+      )}
+      {scope === 'organization' && enabled && user && organization && workspace?.role==='payroll' &&
+        <PaymentChecks period={period} userId={user} organizationId={organization}/>}
       {scope === 'organization' && <PayrollManagementSummary snapshot={money} />}
       {scope === 'organization' && <PayrollDisputeDashboard key={user+'-'+organization} />}
       {snapshot === undefined ? (

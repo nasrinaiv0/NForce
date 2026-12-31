@@ -1,3 +1,5 @@
+import {useActivityHistory} from '@/data/hourQueries';
+import {useScheduledShifts as useShifts} from '@/data/rosterPlannerQueries';
 import { OrganizationTime } from '@/components/OrganizationTime';
 import { isLive } from '@/state/backend';
 import { hasTeamTab } from '@/data/workforce';
@@ -21,7 +23,6 @@ import {
   useBalances,
   useSession,
   useSetTaskDone,
-  useShifts,
   useTasks,
   useTeamPulse,
   queryClient,
@@ -33,15 +34,14 @@ import { useNow } from '@/hooks/useNow';
 import { useResponsive } from '@/hooks/useResponsive';
 import { useI18n } from '@/i18n';
 import { resolveHomeLayout } from '@/state/homeLayout';
-import { usePreference } from '@/state/preferences';
+import { useDashboard } from '@/state/listViews';
 
 export default function HomeScreen() {
   const t = useTheme();
   const session = useSession();
   const { t: tr } = useI18n();
   const { isDesktop } = useResponsive();
-  const order = usePreference('homeOrder');
-  const hidden = usePreference('homeHidden');
+  const {order,hidden}=useDashboard();
   if (session.isError) return <Screen><ErrorState onRetry={() => void session.refetch()} /></Screen>;
   if (session.data === undefined) return <Screen><LoadingBlock rows={4} height={120} /></Screen>;
   const s = session.data;
@@ -126,7 +126,8 @@ function ClockWidget() {
   const live = data?.status === 'working' || data?.status === 'on_break';
   const now = useNow(1000, live);
   const worked = data?.today !== undefined ? sessionTotals(data.today, now).workedMs : 0;
-  const scheduled = (data?.scheduledTodayMinutes ?? 0) * 60_000;
+  const tags=useActivityHistory(!!data);
+  const scheduled = (tags.data?.schedule?.minutes ?? data?.scheduledTodayMinutes ?? 0) * 60_000;
   const status = data?.status ?? 'off';
   const target = 40 * 60;
   return (

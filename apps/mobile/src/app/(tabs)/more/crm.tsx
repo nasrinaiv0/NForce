@@ -1,3 +1,6 @@
+import type { ReactNode } from 'react';
+import {SalesDesk} from '@/components/SalesOps';
+import {useViewerKey} from '@/data/workforceQueries';
 import { DEAL_STAGES, STAGE_PROBABILITY, pipelineSummary, type Deal } from '@nforce/core';
 import { useMemo, useState } from 'react';
 import { ScrollView, StyleSheet, View } from 'react-native';
@@ -20,6 +23,11 @@ const STAGE_TONE: Readonly<Record<Deal['stage'], Tone>> = { lead: 'neutral', qua
 
 /** CRM pipeline: forecast KPIs and a stage board (money in minor units). */
 export default function CrmScreen() {
+  const viewer=useViewerKey();
+  return <SalesDesk key={JSON.stringify(viewer)} pipeline={tabs=><Pipeline tabs={tabs}/>}/>;
+}
+
+function Pipeline({tabs}:{tabs:ReactNode}) {
   const t = useTheme();
   const i18n = useI18n();
   const { isDesktop } = useResponsive();
@@ -85,6 +93,7 @@ export default function CrmScreen() {
   );
   return (
     <Screen onRefresh={() => deals.refetch()} maxWidth={1500}>
+      {tabs}
       <View style={[styles.kpis, { gap: t.space.md }]}>
         <KpiTile label={i18n.t('crm.open')} value={money(summary.openAmountMinor)} />
         <KpiTile label={i18n.t('crm.forecast')} value={money(summary.weightedForecastMinor)} hint={i18n.t('crm.forecastHint')} />
@@ -94,7 +103,7 @@ export default function CrmScreen() {
       <ListControls state={list} searchPlaceholder={i18n.t('list.search')} resultCount={shown.length} />
       {manage ? <Button title={i18n.t('crm.new')} size="small" style={{ alignSelf: 'flex-start' }} onPress={() => setEditing(null)} /> :
         <Text variant="footnote" color="textSecondary">{i18n.t('crm.readOnly')}</Text>}
-      {editing !== undefined && <DealPanel deal={editing} manage={manage} close={() => setEditing(undefined)} />}
+      {editing !== undefined && (!editing || deals.data.some(d=>d.id===editing.id)) && <DealPanel deal={editing} manage={manage} close={() => setEditing(undefined)} />}
       {isDesktop ? (
         <View style={[styles.board, { gap: t.space.md }]}>{board.map((b) => column(b.stage, b.deals))}</View>
       ) : (

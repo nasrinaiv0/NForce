@@ -1,3 +1,9 @@
+import { ApprovalRouting } from '@/components/ApprovalRouting';
+import { ActivityPolicy } from '@/components/ActivityPolicy';
+import { DepartmentDashboards } from '@/components/DepartmentDashboards';
+import { CompanyStructure } from '@/components/CompanyStructure';
+import { RoleProfiles } from '@/components/RoleProfiles';
+import { localized } from '@/i18n/copy';
 import { ROLE_GRANTS, ROLE_TEMPLATES, type RoleTemplate } from '@nforce/core';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { router } from 'expo-router';
@@ -32,7 +38,7 @@ import { useResponsive } from '@/hooks/useResponsive';
 import { useI18n } from '@/i18n';
 import { orgLabels } from '@/i18n/organization';
 
-type Tab = 'business' | 'departments' | 'access';
+type Tab = 'business' | 'departments' | 'access' | 'roles' | 'structure' | 'activities' | 'routing';
 type Save = { save: (change: OrgChange, done?: () => void) => void; busy: boolean };
 
 export default function Organization() {
@@ -123,7 +129,11 @@ function Settings({ session }: { session: SessionInfo }) {
           options={[
             { id: 'business', label: c.business },
             { id: 'departments', label: c.departments },
+            { id: 'structure', label: localized(i.locale)('Structure','Estructura','Istruktura') },
             { id: 'access', label: c.access },
+            { id: 'routing',label:localized(i.locale)('Approval rules','Reglas de aprobación','Mga patakaran sa pag-apruba') },
+            { id: 'activities',label:localized(i.locale)('Clock activities','Actividades de fichaje','Mga aktibidad') },
+            { id: 'roles', label: localized(i.locale)('Custom roles','Roles personalizados','Mga tungkulin') },
           ]}
         />
         <Text variant="footnote" color="textSecondary">
@@ -137,7 +147,8 @@ function Settings({ session }: { session: SessionInfo }) {
           <Button title={c.reload} variant="tonal" size="small" onPress={() => void reload()} />
         </View>
       )}
-      {tab === 'business' ? (
+      {tab==='departments'&&<DepartmentDashboards session={session} departments={value.departments}/>}
+      {tab === 'routing'? <ApprovalRouting/>:tab === 'activities'? <ActivityPolicy/>:tab === 'structure' ? <CompanyStructure session={session}/> : tab === 'roles' ? <RoleProfiles session={session} members={members}/> : tab === 'business' ? (
         <Profile key={value.version} profile={value.profile} {...form} />
       ) : (
         <AccessTable

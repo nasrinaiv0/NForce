@@ -24,7 +24,7 @@ export default function RequestOvertime() {
   const i18n = useI18n();
   const params = useLocalSearchParams<{ date?: string; minutes?: string }>();
   const session = useSession();
-  const chain = useApproverPreview();
+  const chain = useApproverPreview('overtime');
   const submit = useRequestOvertime();
   const today = localDateKey(new Date(), session.data?.organization.timeZone ?? 'UTC');
   const date: DateKey = typeof params.date === 'string' && isDateKey(params.date) ? params.date : today;

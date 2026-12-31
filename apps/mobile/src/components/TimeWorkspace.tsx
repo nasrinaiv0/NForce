@@ -1,6 +1,9 @@
+import { WeekReviewPanel } from './WeekReviewPanel';
+import { ScheduleDayPanel } from './HourDetail';
+import { useTableFilter } from '@/state/listViews';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { TableFilters } from '@/components/TableFilters';
-import { includesRow, reportingFields, type TableFilter } from '@/data/tableFilters';
+import { includesRow, reportingFields } from '@/data/tableFilters';
 import {
   addDays,
   formatDuration,
@@ -39,19 +42,18 @@ import {
   signedDuration,
   sortRows,
 } from '@/components/Workspace';
-import { api, keys, errorMessage, newIdempotencyKey, useDirectory, useSession, useTimesheet, useTimesheetAction } from '@/data/queries';
+import { api, keys, errorMessage, useDirectory, useSession, useTimesheet, useTimesheetAction } from '@/data/queries';
 import type { SessionInfo } from '@/data/types';
 import {
   effectiveMinutes,
   isReviewNote,
-  validAdjustment,
   weekDelta,
   weekTotal,
   type TimeChange,
   type WorkDay,
   type WorkWeek,
 } from '@/data/workforce';
-import { useAdjustments, useIssueAdjustment, useWorkforceWeek } from '@/data/workforceQueries';
+import { useAdjustments, useWorkforceWeek } from '@/data/workforceQueries';
 import { useTheme } from '@/design/theme';
 import { useNow } from '@/hooks/useNow';
 import { useResponsive } from '@/hooks/useResponsive';
@@ -111,7 +113,7 @@ function TimeWorkspace({ session, params }: { session: SessionInfo; params: Rout
   const [target, setTarget] = useState<string | undefined>(typeof params.user === 'string' ? params.user : undefined);
   const [tab, setTab] = useState<'team' | 'self'>('team');
   const [filter, setFilter] = useState('');
-  const [criteria, setCriteria] = useState<TableFilter>({});
+  const [criteria, setCriteria] = useTableFilter('timesheets');
   const directory = useDirectory(['manager', 'supervisor', 'payroll'].includes(session.role));
   const lookup = reportingFields(directory.isError ? [] : (directory.data ?? []));
   const fields = (r: WorkWeek) => {
@@ -309,7 +311,7 @@ function TeamTimes({
         </Text>
         <View style={!compact ? { width: '53%', maxWidth: 468 } : undefined}>{controls}</View>
       </View>
-      <GridTable
+      <GridTable tools={{id:'timesheets',area:'time'}}
         columns={cols}
         rows={filtered}
         rowKey={(r) => r.userId}
@@ -443,7 +445,7 @@ export function EmployeeWeek({
           {i.t('desk.adjustHint')}
         </Text>
       )}
-      <GridTable
+      <GridTable tools={{id:'time-days',area:'time'}}
         columns={columns}
         rows={w.days}
         rowKey={(d) => d.date}
@@ -473,6 +475,9 @@ export function EmployeeWeek({
             {i.t('desk.hoursOnly')}
           </Text>
         </>
+      )}
+      {backend === 'live' && w.depth === 0 && sync && addDays(start,6) < today && (
+        <WeekReviewPanel period={start} scope="self" />
       )}
       {canSubmit && !sheet.isError && sheet.data?.isMine && sheet.data.actions.includes('submit') && (
         <Button
@@ -535,11 +540,7 @@ function TimePanel({
   onDone: (s: string) => void;
 }) {
   const i = useI18n();
-  const [sign, setSign] = useState<'plus' | 'minus'>('plus');
-  const [minutes, setMinutes] = useState('');
   const [reason, setReason] = useState('');
-  const [key, setKey] = useState(newIdempotencyKey);
-  const issue = useIssueAdjustment();
   const qc = useQueryClient();
   const [out, setOut] = useState('');
   const [nextDay, setNextDay] = useState(false);
@@ -568,31 +569,14 @@ function TimePanel({
       onDone(i.t('clock.correctionSent'));
     },
   });
-  const delta = Number(minutes) * (sign === 'minus' ? -1 : 1);
-  const valid = /^\d{1,4}$/.test(minutes) && validAdjustment(day, delta);
-  const direct = week.mode === 'direct';
   const time = (ts: string | null) => (ts ? i.time(ts, tz) : '—');
-  const edit = () => {
-    if (issue.isError) {
-      issue.reset();
-      setKey(newIdempotencyKey());
-    }
-  };
-  const submit = () => {
-    if (!allowed || !valid || !isReviewNote(reason) || issue.isPending) return;
-    issue.mutate(
-      { userId: week.userId, workDate: day.date, deltaMinutes: delta, reason, key },
-      {
-        onSuccess: () => onDone(i.t(direct ? 'desk.applied' : 'desk.sent')),
-      },
-    );
-  };
+  if(allowed)return <ScheduleDayPanel user={week.userId} name={week.name} date={day.date} close={close} onDone={onDone} preferEnd/>;
   return (
     <RecordPanel
       title={week.name}
       subtitle={i.date(day.date, { weekday: 'long', month: 'short', day: 'numeric', year: 'numeric' })}
       close={close}
-      busy={issue.isPending || correction.isPending}
+      busy={correction.isPending}
     >
       <Facts
         rows={[
@@ -628,72 +612,6 @@ function TimePanel({
             loading={correction.isPending}
             disabled={!canRequest || correction.isPending}
             onPress={() => correction.mutate()}
-          />
-        </>
-      ) : allowed ? (
-        <>
-          <View style={{ gap: 10 }}>
-            <Text variant="headline">{i.t('desk.adjustment')}</Text>
-            <Text variant="subhead" color="textSecondary">
-              {i.t(direct ? 'desk.directHint' : 'desk.submitHint')}
-            </Text>
-          </View>
-          <SegmentedControl
-            value={sign}
-            segments={[
-              { value: 'plus', label: i.t('desk.add') },
-              { value: 'minus', label: i.t('desk.reduce') },
-            ]}
-            onChange={(value) => {
-              edit();
-              setSign(value);
-            }}
-          />
-          <DeskField
-            label={i.t('desk.minutes')}
-            placeholder="0"
-            value={minutes}
-            editable={!issue.isPending}
-            keyboardType="number-pad"
-            maxLength={4}
-            onChangeText={(value) => {
-              edit();
-              setMinutes(value);
-            }}
-          />
-          {minutes !== '' &&
-            (valid ? (
-              <Text variant="headline" color="primary" tabular>
-                {formatDuration(effectiveMinutes(day))} → {formatDuration(effectiveMinutes(day) + delta)}
-              </Text>
-            ) : (
-              <Text color="danger" variant="footnote">
-                {i.t('desk.bounds')}
-              </Text>
-            ))}
-          <DeskField
-            label={i.t('desk.reason')}
-            placeholder={i.t('desk.reasonExample')}
-            multiline
-            value={reason}
-            editable={!issue.isPending}
-            maxLength={500}
-            onChangeText={(value) => {
-              edit();
-              setReason(value);
-            }}
-          />
-          {reason !== '' && !isReviewNote(reason) && (
-            <Text color="danger" variant="footnote">
-              {i.t('desk.reviewNote')}
-            </Text>
-          )}
-          {issue.isError && <Notice error>{errorMessage(issue.error, i.t('common.errorBody'))}</Notice>}
-          <Button
-            title={i.t(direct ? 'desk.apply' : 'desk.submit')}
-            loading={issue.isPending}
-            disabled={!valid || !isReviewNote(reason)}
-            onPress={submit}
           />
         </>
       ) : (

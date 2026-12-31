@@ -148,3 +148,15 @@ export function instantFromZoned(date: DateKey, hour: number, minute: number, ti
   }
   return new Date(guess);
 }
+
+// PostgreSQL may stamp several transitions within one millisecond. Keep
+// the remaining precision when normalizing timestamps and comparing events.
+const microsecondsBeyondMs = (value: string) => /\.[0-9]{3}([0-9]{1,3})(?:Z|[+-]\d\d:\d\d)$/.exec(value)?.[1] ?? '';
+export const compareInstants = (a: string, b: string) =>
+  Date.parse(a) - Date.parse(b) ||
+  Number(microsecondsBeyondMs(a).padEnd(3, '0')) - Number(microsecondsBeyondMs(b).padEnd(3, '0'));
+
+export function utcInstant(value: string, offsetMinutes = 0) {
+  const extra = microsecondsBeyondMs(value);
+  return new Date(Date.parse(value) + offsetMinutes * MS_PER_MINUTE).toISOString().replace('Z', extra + 'Z');
+}

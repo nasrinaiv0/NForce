@@ -14,7 +14,7 @@ fs.mkdirSync(out, {recursive:true});
     for (const width of [1440,390]) {
       const page = await browser.newPage({viewport:{width,height:width>600?940:844},locale:'en-US',reducedMotion:'reduce'});
       page.setDefaultTimeout(12000);
-      await page.clock.setFixedTime(new Date('2026-12-28T05:00:00Z'));
+      await page.clock.install({time: new Date('2026-12-28T05:00:00Z')});
       page.on('pageerror', e=>{console.log(e.message);errors.push(e.message);});
       page.on('console', m=>{ if(m.type()==='error') errors.push(m.text()); });
       await page.route('**/*', async r=>{

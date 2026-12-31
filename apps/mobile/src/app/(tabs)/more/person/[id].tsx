@@ -1,3 +1,4 @@
+import { StaffDetails } from '@/components/CompanyStructure';
 import { addDays, isoWeekday, localDateKey, UserId, formatDuration, type DateKey } from '@nforce/core';
 import { Stack, router, useLocalSearchParams } from 'expo-router';
 import { useMemo, useState, type ReactNode } from 'react';
@@ -71,6 +72,7 @@ function Profile({ p, i18n }: { p: PersonProfile; i18n: I18n }) {
     <View style={{ gap: t.space.lg }}>
       <IdentityCard p={p} i18n={i18n} />
       <DetailsCard p={p} i18n={i18n} />
+      {session.data && <StaffDetails session={session.data} userId={p.person.id} editable={p.access.canEdit}/>}
       <ReportingLineCard p={p} i18n={i18n} />
       <ManageCard p={p} i18n={i18n} isMe={isMe} />
     </View>
@@ -105,6 +107,7 @@ function Profile({ p, i18n }: { p: PersonProfile; i18n: I18n }) {
           {p.leaveCredits !== undefined && <LeaveCreditsCard p={p} i18n={i18n} />}
           {p.attendance !== undefined && <AttendanceCard p={p} i18n={i18n} />}
           <DetailsCard p={p} i18n={i18n} />
+          {session.data && <StaffDetails session={session.data} userId={p.person.id} editable={p.access.canEdit}/>}
           {p.sensitive !== undefined ? (
             <>
               <EmploymentCard p={p} i18n={i18n} />

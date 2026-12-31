@@ -15,7 +15,12 @@ import { ListRow, ListSection } from '@/components/Surface';
 import { Text } from '@/components/Text';
 import { Touchable } from '@/components/Touchable';
 import { rosterFields, scheduleDayFields } from '@/data/listFields';
-import { useSession, useShifts, useTeamSchedule } from '@/data/queries';
+import { useSession } from '@/data/queries';
+import {useScheduledTeam as useTeamSchedule,useScheduledShifts as useShifts} from '@/data/rosterPlannerQueries';
+import {useReports} from '@/components/MyTeam';
+import {ScheduleDayPanel} from '@/components/HourDetail';
+import {Notice} from '@/components/Workspace';
+import {useCopy} from '@/i18n/copy';
 import type { RosterCell, RosterRow, Shift } from '@/data/types';
 import { useTheme } from '@/design/theme';
 import { useResponsive } from '@/hooks/useResponsive';
@@ -207,6 +212,13 @@ function WeekView({
 }) {
   const t = useTheme();
   const roster = useTeamSchedule(start, 7);
+  const {data:session}=useSession();
+  const l=useCopy();
+  const reports=useReports(start);
+  const [selected,choose]=useState<{id:string;date:DateKey}>();
+  const [note,notify]=useState('');
+  const leads=['manager','supervisor'].includes(session?.role??'');
+  const report=(id:string)=>leads&&!reports.isError?reports.data?.find(p=>p.userId===id):undefined;
   const shifts = useShifts(start, 7);
   const end = addDays(start, 6);
   const fmt = { month: 'short', day: 'numeric' } as const;
@@ -249,6 +261,11 @@ function WeekView({
       width: 96,
       render: (row: RosterRow) => {
         const cell = row.days.find((d) => d.date === date)?.cell ?? { kind: 'off' as const };
+        if(report(row.person.id))return <Touchable accessibilityRole="button"
+            accessibilityLabel={[row.person.name,date,shiftLabel(cell,i18n,tz)].join(', ')}
+            onPress={()=>{notify('');choose({id:row.person.id,date})}} style={{minHeight:44,justifyContent:'center'}}>
+            <CellChip cell={cell} i18n={i18n} tz={tz} stacked />
+        </Touchable>;
         return (
           <View accessible accessibilityLabel={i18n.t('schedule.cellLabel', { name: row.person.name, date: i18n.date(date, { weekday: 'long', month: 'long', day: 'numeric' }), value: shiftLabel(cell, i18n, tz) })}>
             <CellChip cell={cell} i18n={i18n} tz={tz} stacked />
@@ -287,7 +304,10 @@ function WeekView({
         ) : (
           <>
             <ListControls state={rosterList} searchPlaceholder={i18n.t('team.search')} resultCount={others.length} />
-            <GridTable
+            {leads&&<Text variant="footnote" color="textSecondary">{l('Select a shift in your reporting line to review or adjust time.','Elija el turno de una persona a su cargo para revisar o ajustar horas.','Piliin ang shift ng iyong tauhan para suriin o baguhin ang oras.')}</Text>}
+            {!!note&&<Notice>{note}</Notice>}
+            {selected&&report(selected.id)&&<ScheduleDayPanel name={report(selected.id)!.name} date={selected.date} user={selected.id} close={()=>choose(undefined)} onDone={message=>{notify(message);choose(undefined)}}/>}
+            <GridTable freezeFirst tools={{id:'schedule-roster',area:'time'}}
               columns={columns}
               rows={others}
               rowKey={(r) => r.person.id}
@@ -365,7 +385,7 @@ function WeekView({
         {i18n.t('schedule.weekTotal', { count, hours: formatDuration(mine.minutes) })}
       </Text>
       <ListControls state={weekList} resultCount={rows.length} />
-      <GridTable
+      <GridTable tools={{id:'schedule-week',area:'time'}}
         columns={columns}
         rows={rows}
         sort={weekList.sort}
@@ -514,7 +534,7 @@ function DayView({ i18n, tz, today, selected, onSelect }: { i18n: I18n; tz: stri
               {i18n.time(shift.start, tz)} – {i18n.time(shift.end, tz)}
             </Text>
             <Text variant="subhead" style={styles.onHeroMuted}>
-              {i18n.plural('schedule.hours', Math.round(((Date.parse(shift.end) - Date.parse(shift.start)) / 3_600_000 - 1) * 10) / 10)} · {shift.role}
+              {i18n.plural('schedule.hours', Math.round(((Date.parse(shift.end) - Date.parse(shift.start)) / 3_600_000 - (shift.unpaidMinutes ?? shift.breakMinutes ?? 60)/60) * 10) / 10)} · {shift.role}
             </Text>
             <View style={styles.row}>
               <Icon name="location" size={15} color="#FFFFFF" />

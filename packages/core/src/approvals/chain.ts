@@ -29,6 +29,8 @@ import { err, ok, type DomainError, type Result } from '../result';
  * `override: true`. Self-approval remains impossible.
  */
 
+/** Applies only to ordinary requests. Workforce time corrections have their own authority. */
+export type ApprovalRoute = 'standard' | 'sequential' | 'manager';
 export type ApproverLevel = 'supervisor' | 'manager';
 export type StepStatus = 'waiting' | 'pending' | 'approved' | 'returned' | 'skipped';
 export type ApprovalStatus = 'pending' | 'approved' | 'returned' | 'cancelled';
@@ -49,6 +51,7 @@ export interface ApprovalStep {
 }
 
 export interface ApprovalState {
+  readonly routing?: ApprovalRoute;
   readonly requesterId: UserId;
   readonly status: ApprovalStatus;
   readonly steps: readonly ApprovalStep[];
@@ -91,6 +94,7 @@ export function managerChain(
 export function buildApprovalChain(
   requesterId: UserId,
   directory: ReadonlyMap<UserId, OrgMember>,
+  routing: ApprovalRoute = 'standard',
 ): Result<ApprovalState, ApprovalError> {
   const chain = managerChain(requesterId, directory);
   if (!chain.ok) return chain;
@@ -118,18 +122,19 @@ export function buildApprovalChain(
     });
   }
 
+  if (routing === 'manager') supervisor = undefined;
   const steps: ApprovalStep[] = [
     ...(supervisor !== undefined ? [{ level: 'supervisor' as const, approverId: supervisor, status: 'pending' as const }] : []),
     { level: 'manager', approverId: manager, status: supervisor !== undefined ? 'waiting' : 'pending' },
   ];
-  return ok({ requesterId, status: 'pending', steps });
+  return ok({ requesterId, status: 'pending', steps, ...(routing === 'standard' ? {} : { routing }) });
 }
 
 /** People who may act on the request right now (current step + final manager). */
 export function currentApprovers(state: ApprovalState): UserId[] {
   if (state.status !== 'pending') return [];
   const current = state.steps.find((s) => s.status === 'pending');
-  const final = state.steps.at(-1);
+  const final = state.routing === 'sequential' ? undefined : state.steps.at(-1);
   return [...new Set([current?.approverId, final?.approverId].filter((x): x is UserId => x !== undefined))];
 }
 
@@ -166,7 +171,7 @@ export function decideApproval(
 
   let actingIndex: number;
   if (current.approverId === actorId) actingIndex = currentIndex;
-  else if (final.approverId === actorId || options.override === true) actingIndex = finalIndex;
+  else if (state.routing !== 'sequential' && (final.approverId === actorId || options.override === true)) actingIndex = finalIndex;
   else return err({ code: 'not_approver', message: 'You are not an approver for this request.' });
 
   const at = (options.now ?? new Date()).toISOString();
@@ -195,7 +200,7 @@ export function rerouteApproval(
   directory: ReadonlyMap<UserId, OrgMember>,
 ): Result<ApprovalState, ApprovalError> {
   if (state.status !== 'pending') return ok(state);
-  const fresh = buildApprovalChain(state.requesterId, directory);
+  const fresh = buildApprovalChain(state.requesterId, directory, state.routing);
   if (!fresh.ok) return fresh;
   const decided = state.steps.filter((s) => s.status === 'approved' || s.status === 'skipped');
   const reviewed = decided.some((s) => s.level === 'supervisor');

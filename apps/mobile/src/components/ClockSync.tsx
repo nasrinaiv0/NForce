@@ -19,6 +19,18 @@ export function ClockSync({ children }: { children: ReactNode }) {
   const { mutate, variables, status, error } = resolve;
   const attempted = variables?.key;
 
+  // Web receipts stay in memory. A reload would lose the pending shift.
+  const hasPending = !!pending.data;
+  useEffect(() => {
+    if (!hasPending || typeof window === 'undefined' || !window.addEventListener) return;
+    const warn = (event: BeforeUnloadEvent) => {
+      event.preventDefault();
+      event.returnValue = true;
+    };
+    window.addEventListener('beforeunload', warn);
+    return () => window.removeEventListener('beforeunload', warn);
+  }, [hasPending]);
+
   useEffect(() => {
     if (!key || status === 'pending' || (key === attempted && status === 'success')) return;
     const backend = currentApi();

@@ -28,12 +28,14 @@ export function RecordPanel({
   children,
   close,
   busy = false,
+  wide = false,
 }: {
   title: string;
   subtitle?: string;
   children: ReactNode;
   close: () => void;
   busy?: boolean;
+  wide?:boolean;
 }) {
   const t = useTheme();
   const { t: tr } = useI18n();
@@ -50,7 +52,7 @@ export function RecordPanel({
       >
         <Pressable style={StyleSheet.absoluteFill} onPress={dismiss} accessible={false} focusable={false} />
         <View
-          style={{ width: '100%', maxWidth: 530, backgroundColor: t.colors.surface, flex: 1, paddingTop: insets.top }}
+          style={{ width: '100%', maxWidth: wide?1420:530, backgroundColor: t.colors.surface, flex: 1, paddingTop: insets.top }}
           accessibilityViewIsModal
         >
           <View style={[s.panelTop, { borderBottomColor: t.colors.separator }]}>
@@ -90,7 +92,7 @@ export function Facts({ rows }: { rows: readonly (readonly [string, ReactNode])[
   return (
     <View style={{ borderColor: colors.separator, borderWidth: 1, borderRadius: 12, paddingHorizontal: 16 }}>
       {rows.map(([label, value], i) => (
-        <View key={label} style={[s.fact, { borderTopColor: colors.separator, borderTopWidth: i ? StyleSheet.hairlineWidth : 0 }]}>
+        <View key={label+'|'+i} style={[s.fact, { borderTopColor: colors.separator, borderTopWidth: i ? StyleSheet.hairlineWidth : 0 }]}>
           <Text variant="footnote" color="textSecondary" style={{ flex: 1 }}>
             {label}
           </Text>

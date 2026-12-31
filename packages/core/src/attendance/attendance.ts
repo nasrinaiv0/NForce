@@ -1,6 +1,6 @@
 import type { OrganizationId, UserId } from '../ids';
 import { err, ok, type DomainError, type Result } from '../result';
-import { localDateKey, type DateKey } from '../time/time';
+import { compareInstants, localDateKey, type DateKey } from '../time/time';
 
 /**
  * Attendance domain.
@@ -51,7 +51,7 @@ export const allowedActions = (status: AttendanceStatus): AttendanceEventType[] 
   ATTENDANCE_EVENT_TYPES.filter((t) => TRANSITIONS[status][t] !== undefined);
 
 const byTime = (a: AttendanceEvent, b: AttendanceEvent) =>
-  Date.parse(a.occurredAt) - Date.parse(b.occurredAt) || a.id.localeCompare(b.id);
+  compareInstants(a.occurredAt, b.occurredAt) || a.id.localeCompare(b.id);
 
 /** Drop duplicate deliveries (same idempotency key) and sort chronologically. */
 export function dedupeEvents(events: readonly AttendanceEvent[]): AttendanceEvent[] {
@@ -203,7 +203,7 @@ export function recordEvent(
   }
 
   const state = replayAttendance(log, options);
-  if (state.lastEventAt !== undefined && Date.parse(candidate.occurredAt) < Date.parse(state.lastEventAt)) {
+  if (state.lastEventAt !== undefined && compareInstants(candidate.occurredAt, state.lastEventAt) < 0) {
     return err({ code: 'out_of_order', message: 'Event is earlier than the latest recorded event; use a correction.' });
   }
   const next = nextStatus(state.status, candidate.type);

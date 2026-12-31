@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Run the Supabase migrations and SQL tests against a throwaway local
-# PostgreSQL (15+) cluster. Requires initdb/pg_ctl/psql on PATH or in
+# PostgreSQL (15+) cluster. Requires initdb, pg_ctl, psql, createdb, pg_dump and pg_restore on PATH or in
 # /usr/lib/postgresql/<version>/bin. Leaves nothing behind.
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
@@ -122,4 +122,17 @@ cat "$WORK/maternity-a.log" "$WORK/maternity-b.log"
 test "$FAIL" -eq 0
 test "$(grep -h -c P14_MATERNITY_OK "$WORK"/maternity-*.log | awk '{n+=$1} END{print n}')" -eq 2
 "${PSQL[@]}" -f "$ROOT/supabase/tests/p1_4_maternity_race_verify.sql"
+# Local-only recovery rehearsal. Source and destination use the same throwaway
+# socket and role catalog. Never read environment-supplied database URLs.
+echo "running synthetic backup and restore"
+"${PSQL[@]}" -f "$ROOT/supabase/tests/recovery_seed.sql" >/dev/null
+"${PSQL[@]}" -At -f "$ROOT/supabase/tests/recovery_inventory.sql" >"$WORK/source.inventory"
+LOCAL_DB=(-h "$WORK" -p "$PORT" -U postgres)
+"${RUN_AS[@]}" "$PGBIN/pg_dump" "${LOCAL_DB[@]}" --format=custom --file="$WORK/sample.dump" postgres
+"${RUN_AS[@]}" "$PGBIN/createdb" "${LOCAL_DB[@]}" -T template0 recovery_copy
+"${RUN_AS[@]}" "$PGBIN/pg_restore" "${LOCAL_DB[@]}" --exit-on-error --single-transaction -d recovery_copy "$WORK/sample.dump"
+RESTORED=("${RUN_AS[@]}" "$PGBIN/psql" "${LOCAL_DB[@]}" -d recovery_copy -X -q -v ON_ERROR_STOP=1)
+"${RESTORED[@]}" -At -f "$ROOT/supabase/tests/recovery_inventory.sql" >"$WORK/restored.inventory"
+cmp "$WORK/source.inventory" "$WORK/restored.inventory"
+"${RESTORED[@]}" -f "$ROOT/supabase/tests/recovery_verify.sql" >/dev/null
 echo "database tests passed"
