@@ -1,7 +1,7 @@
 // Run against a synthetic web export. No requests leave the loopback test.
 const { chromium } = require('playwright');
 const assert = require('node:assert/strict');
-const origin = 'http://127.0.0.1:8767';
+const origin = 'http://127.0.0.1:' + (Number(process.env.CLOCK_SMOKE_PORT) || 8767);
 const stub = 'https://nforce-synthetic.supabase.co';
 const user = '00000000-0000-4000-8000-000000000001';
 const org = '00000000-0000-4000-8000-000000000002';
@@ -26,9 +26,10 @@ const email = 'staff@example.invalid';
     if (msg.type() === 'error' && !msg.text().includes('ERR_INTERNET_DISCONNECTED')) errors.push(msg.text().slice(0, 300));
   });
   try {
-    await page.addInitScript(() =>
-      localStorage.setItem('nforce.preferences.v2', JSON.stringify({ backend: 'demo', locale: 'en', reduceMotion: true })),
-    );
+    await page.addInitScript(() => {
+      if (location.protocol === 'http:')
+        localStorage.setItem('nforce.preferences.v2', JSON.stringify({ backend: 'demo', locale: 'en', reduceMotion: true }));
+    });
     await page.route('**/*', async (route) => {
       const request = route.request();
       const url = new URL(request.url());
@@ -66,6 +67,9 @@ const email = 'staff@example.invalid';
           // Simulate an unusable response before the user retries.
           if (outage) return reply({ unavailable: true });
           return reply([{ organization_id: org, name: 'Synthetic', time_zone: 'UTC', membership_id: member, role_key: 'staff' }]);
+        case 'report_time_inputs':
+          return reply([]);
+        case 'schedule_directory':
         case 'org_directory':
           return reply([
             {
@@ -160,10 +164,13 @@ const email = 'staff@example.invalid';
       }
     });
     const link = (name) => page.getByRole('link', { name, exact: true }).first();
+    const signIn = async () => {
+      await page.getByPlaceholder('you@company.com').fill(email);
+      await page.getByPlaceholder('At least 8 characters').fill('synthetic-input');
+      await page.getByRole('button', { name: 'Sign in', exact: true }).last().click();
+    };
     await page.goto(origin, { waitUntil: 'domcontentloaded' });
-    await page.getByPlaceholder('you@company.com').fill(email);
-    await page.getByPlaceholder('At least 8 characters').fill('synthetic-input');
-    await page.getByRole('button', { name: 'Sign in', exact: true }).last().click();
+    await signIn();
     await page.getByText('Workspace unavailable', { exact: true }).waitFor();
     assert.equal(await page.getByRole('button', { name: 'Create workspace' }).count(), 0);
     assert.equal(await page.getByText(/Sample data only/).count(), 0);
@@ -240,8 +247,19 @@ const email = 'staff@example.invalid';
     await follow('Clock out', 4);
     assert.equal(sequences.length, 0);
     assert.equal(await page.getByRole('button', { name: /^Add pending action,/ }).count(), 0);
-    const next = page.waitForResponse((r) => r.url().endsWith('/rpc/sync_clock_sequence'));
+    // Discard the JS heap and the in-memory login before connectivity returns.
+    await page.goto('about:blank');
     await page.context().setOffline(false);
+    await page.goto(origin, { waitUntil: 'domcontentloaded' });
+    await page.getByPlaceholder('you@company.com').waitFor();
+    assert.equal(sequences.length, 0);
+    await signIn();
+    await link('Clock').click();
+    await page.getByText('Pending actions · 4', { exact: true }).waitFor();
+    await page.getByText(/Automatic sync stopped/).waitFor();
+    assert.equal(sequences.length, 0);
+    const next = page.waitForResponse((r) => r.url().endsWith('/rpc/sync_clock_sequence'));
+    await page.getByRole('button', { name: 'Sync now', exact: true }).last().click();
     await next;
     await page.getByTestId('clock-clock_in').click({ trial: true });
     await page.getByText(/Punch confirmed/).waitFor();

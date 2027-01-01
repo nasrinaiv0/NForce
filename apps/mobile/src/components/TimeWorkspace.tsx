@@ -42,7 +42,7 @@ import {
   signedDuration,
   sortRows,
 } from '@/components/Workspace';
-import { api, keys, errorMessage, useDirectory, useSession, useTimesheet, useTimesheetAction } from '@/data/queries';
+import { workspaceCall, keys, errorMessage, useDirectory, useSession, useTimesheet, useTimesheetAction } from '@/data/queries';
 import type { SessionInfo } from '@/data/types';
 import {
   effectiveMinutes,
@@ -559,10 +559,11 @@ function TimePanel({
     instant.getTime() - Date.parse(day.firstIn) <= 86_400_000 &&
     instant.getTime() <= now.getTime() &&
     isReviewNote(reason);
+  const call = workspaceCall();
   const correction = useMutation({
     mutationFn: async () => {
       if (!canRequest || !instant) return;
-      await api.requestClockOut({ date: day.date, requestedAt: instant.toISOString(), note: reason });
+      await call(client => client.requestClockOut({ date: day.date, requestedAt: instant.toISOString(), note: reason }));
     },
     onSuccess: () => {
       void qc.invalidateQueries({ queryKey: keys.all });

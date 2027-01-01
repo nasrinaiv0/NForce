@@ -11,7 +11,8 @@ const details = {
   title: z.string().min(2).max(120),
   expiresAt: z.iso.datetime({ offset: true }),
 };
-const pending = z.strictObject({ ...details, id: z.guid(), email: z.string().refine(validEmail) });
+const pending = z.strictObject({ ...details, id: z.guid(), email: z.string().refine(validEmail),
+  delivery:z.enum(['in_app','queued','accepted','failed']).optional() });
 const incoming = z.strictObject({ ...details, token: z.guid(), organizationName: z.string().min(1).max(200) });
 export type PendingInvitation = z.infer<typeof pending>;
 export type IncomingInvitation = z.infer<typeof incoming>;

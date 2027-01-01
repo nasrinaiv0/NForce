@@ -66,7 +66,7 @@ function baseline(
     shift: {
       start: wallClock(start, zone),
       end: wallClock(end, zone),
-      breakMinutes: partial || minutesBetween(start, end) <= 60 ? 0 : 60,
+      breakMinutes: partial ? 0 : (cell.mealMinutes ?? (minutesBetween(start, end) <= 60 ? 0 : 60)),
       role: tag(row.teamName || row.person.title),
       location: '—',
     },

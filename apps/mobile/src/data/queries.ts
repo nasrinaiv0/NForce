@@ -5,8 +5,10 @@ import { Platform } from 'react-native';
 
 import { activeWorkspace, backendStore, isLive } from '@/state/backend';
 import { preferencesStore } from '@/state/preferences';
+import { bindClockSession } from './clockRecovery';
 import { createLiveApi } from './liveApi';
-import { createMockApi } from './mockApi';
+import { createMockApi, PERSONA_USER } from './mockApi';
+import { failureKind, sessionOperation, type ActiveView, type SessionView } from './sessionOperation';
 import { supabase } from './supabase';
 import { ApiError, type AttendanceSnapshot, type EmployeeInput, type NForceApi, type NewTaskInput, type OvertimeInput, type ReportScope, type TimeOffInput } from './types';
 
@@ -20,8 +22,27 @@ import { ApiError, type AttendanceSnapshot, type EmployeeInput, type NForceApi, 
  *   retry after a timeout can never double-clock.
  */
 
-const demoApi = createMockApi({ getPersona: () => preferencesStore.get().persona });
-let live: { key: string; api: NForceApi } | undefined;
+let scopeVersion = 0;
+const demoApi = createMockApi({
+  getPersona: () => preferencesStore.get().persona,
+  sessionGeneration: () => scopeVersion,
+});
+let live: { key: string; api: NForceApi; close:()=>void } | undefined;
+function liveKey(){
+  const state=backendStore.get(),workspace=activeWorkspace(state);
+  if(isLive()&&state.auth==='signed_in'&&!state.recovery&&state.userId&&workspace)
+    return [state.userId,workspace.organizationId,workspace.membershipId,workspace.role].join('|');
+  return undefined;
+}
+const keyForScope=()=>preferencesStore.get().backend==='demo'?'demo:'+preferencesStore.get().persona:liveKey();
+let previousScope=keyForScope();
+function closeOldWorkspace(){
+  const next=keyForScope();
+  if(previousScope!==next){scopeVersion++;previousScope=next;}
+  if(live&&live.key!==liveKey()){live.close();live=undefined;}
+}
+backendStore.subscribe(closeOldWorkspace);
+preferencesStore.subscribe(closeOldWorkspace);
 
 /**
  * The backend in use right now: the signed-in person's live workspace, or the
@@ -31,24 +52,37 @@ export function currentApi(): NForceApi {
   const state = backendStore.get();
   const workspace = activeWorkspace(state);
   if (preferencesStore.get().backend === 'demo') {
-    live = undefined;
+    closeOldWorkspace();
     return demoApi;
   }
-  if (!isLive() || state.auth !== 'signed_in' || state.userId === undefined || workspace === undefined) {
-    live = undefined;
+  const key=liveKey();
+  if (!key || state.userId === undefined || workspace === undefined) {
+    closeOldWorkspace();
     // Return asynchronous failures; query hooks must not throw while rendering.
     return new Proxy({} as NForceApi, {
       get: () => async () => { throw new ApiError('forbidden', 'Live workspace unavailable. Sign in or restore your connection.'); },
     });
   }
-  const key = `${state.userId}|${workspace.organizationId}`;
-  if (live?.key !== key) live = { key, api: createLiveApi({ client: supabase(), workspace, userId: state.userId, source: Platform.OS === 'web' ? 'web' : 'mobile' }) };
+  if (live?.key !== key) {
+    live?.close();
+    const api=createLiveApi({ client: supabase(), workspace, userId: state.userId, source: Platform.OS === 'web' ? 'web' : 'mobile' });
+    const close=bindClockSession(workspace.organizationId,state.userId,()=>live?.api===api&&liveKey()===key);
+    live={key,api,close};
+  }
   return live.api;
 }
 
 export const api: NForceApi = new Proxy({} as NForceApi, {
   get: (_target, property) => Reflect.get(currentApi(), property),
 });
+
+function activeView():ActiveView {
+  const prefs=preferencesStore.get();
+  if(prefs.backend==='demo')return {generation:scopeVersion, view:['demo','org_northwind',PERSONA_USER[prefs.persona],prefs.persona]};
+  const state=backendStore.get(), w=liveKey()?activeWorkspace(state):undefined;
+  return {generation:scopeVersion,view:['live',w?.organizationId,state.userId,w?.role],...(w?{membership:w.membershipId}:{})};
+}
+export const workspaceCall = (viewer?:SessionView) => sessionOperation(viewer,activeView,currentApi);
 
 export const keys = {
   all: ['nforce'] as const,
@@ -80,12 +114,14 @@ const isBusinessError = (e: unknown) => e instanceof ApiError;
 export const queryClient = new QueryClient({
   queryCache: new QueryCache({
     onError: (error) => {
-      if (!isBusinessError(error)) console.warn('[query]', error);
+      const kind=failureKind(error);
+      if(kind)console.warn('[query]',kind);
     },
   }),
   mutationCache: new MutationCache({
     onError: (error) => {
-      if (!isBusinessError(error)) console.warn('[mutation]', error);
+      const kind=failureKind(error);
+      if(kind)console.warn('[mutation]',kind);
     },
   }),
   defaultOptions: {
@@ -96,7 +132,9 @@ export const queryClient = new QueryClient({
       retryDelay: (attempt) => Math.min(1000 * 2 ** attempt, 8000),
       refetchOnWindowFocus: true,
     },
-    mutations: { retry: 0 },
+    // Fail an offline edit in its original session. Only the explicit clock
+    // recovery queue may persist or replay an action after a reconnect.
+    mutations: { retry: 0, networkMode: 'always', gcTime: 0 },
   },
 });
 
@@ -117,15 +155,15 @@ export const useApproverPreview = (kind:import('./types').RequestKind='leave') =
 });
 export const useTimesheet = (userId?: UserId, periodStart?: DateKey, enabled = true) =>
   useQuery({
-    enabled, queryKey: keys.timesheet(userId, periodStart),
+    enabled, queryKey: keys.timesheet(userId, periodStart), staleTime: 0, gcTime: 0, refetchInterval: 60000,
     queryFn: () => api.timesheet({ ...(userId !== undefined ? { userId } : {}), ...(periodStart !== undefined ? { periodStart } : {}) }),
   });
 export const useAttendanceReport = (scope: ReportScope, weeks: number, enabled=true) =>
-  useQuery({ enabled, queryKey: keys.attendanceReport(scope, weeks), queryFn: () => api.attendanceReport({ scope, weeks }), staleTime: 5 * 60_000 });
+  useQuery({ enabled, queryKey: keys.attendanceReport(scope, weeks), queryFn: () => api.attendanceReport({ scope, weeks }), staleTime: 0, gcTime: 0, refetchInterval: 60000 });
 export const useExecutiveReport = (weeks: number, enabled = true) =>
   useQuery({ queryKey: keys.executiveReport(weeks), queryFn: () => api.executiveReport({ weeks }), staleTime: 30000, refetchInterval: 60000, enabled });
 export const useDirectory = (enabled=true) => useQuery({ queryKey: keys.directory(), enabled, queryFn: () => api.directory(), staleTime: 30_000, refetchInterval: 60_000 });
-export const useProfile = (id: UserId, enabled = true) => useQuery({ queryKey: keys.profile(id), queryFn: () => api.profile(id), enabled, staleTime: 0, gcTime: 0 });
+export const useProfile = (id: UserId, enabled = true) => useQuery({ queryKey: keys.profile(id), queryFn: () => api.profile(id), enabled, staleTime: 0, gcTime: 0, refetchInterval: 60000 });
 export const useEmployeeUnits = (enabled: boolean) =>
   useQuery({ queryKey: [...keys.all, 'employee-units'], queryFn: () => api.employeeUnits(), enabled });
 export const usePayroll = (start?: DateKey) => useQuery({ queryKey: keys.payroll(start), queryFn: () => api.payroll(start) });
@@ -151,8 +189,9 @@ export const useNotifications = () => useQuery({ queryKey: keys.notifications(),
 
 export function useLockPayroll() {
   const qc = useQueryClient();
+  const call = workspaceCall();
   return useMutation({
-    mutationFn: (start: DateKey) => api.lockPayroll(start),
+    mutationFn: (start: DateKey) => call((client) => client.lockPayroll(start)),
     onSuccess: () => {
       void qc.invalidateQueries({ queryKey: [...keys.all, 'payroll'] });
       void qc.invalidateQueries({ queryKey: keys.timesheets() });
@@ -163,7 +202,8 @@ export function useLockPayroll() {
 /** Employee management invalidates everything that depends on the org chart. */
 function usePeopleMutation<TArgs>(fn: (args: TArgs) => Promise<unknown>) {
   const qc = useQueryClient();
-  return useMutation({ mutationFn: fn, gcTime: 0, onSettled: () => qc.invalidateQueries({ queryKey: keys.all }) });
+  const call = workspaceCall();
+  return useMutation({ mutationFn: (input:TArgs) => call(() => fn(input)), gcTime: 0, onSettled: () => qc.invalidateQueries({ queryKey: keys.all }) });
 }
 export const useCreateEmployee = () => usePeopleMutation((input: EmployeeInput) => api.createEmployee(input));
 export const useUpdateEmployee = () =>
@@ -174,8 +214,9 @@ export const usePublishSchedule = () =>
 
 export function useMarkNotificationsRead() {
   const qc = useQueryClient();
+  const call = workspaceCall();
   return useMutation({
-    mutationFn: (ids: readonly string[]) => api.markNotificationsRead(ids),
+    mutationFn: (ids: readonly string[]) => call((client) => client.markNotificationsRead(ids)),
     onSuccess: () => qc.invalidateQueries({ queryKey: keys.notifications() }),
   });
 }
@@ -206,20 +247,21 @@ export const usePendingClock = (org?: string, user?: string) => useQuery({
 });
 export function useResolveClock() {
   const qc = useQueryClient();
+  const call = workspaceCall();
   return useMutation({
     networkMode:'always', gcTime:0,
-    mutationFn: ({key,mode}:{key:string;mode:'send'|'discard'}) => api.resolveClock(key,mode),
+    mutationFn: ({key,mode}:{key:string;mode:'send'|'discard'}) => call((client) => client.resolveClock(key,mode)),
     onSuccess: () => { void qc.invalidateQueries({queryKey:keys.all}); },
     onError: () => { void qc.invalidateQueries({queryKey:[...keys.all, 'pending-clock']}); },
   });
 }
 export function useClock() {
   const qc = useQueryClient();
+  const call = workspaceCall();
   return useMutation({
     networkMode: 'always', gcTime: 0,
     mutationFn: async ({ type, key, clockInId }: { type: AttendanceEventType; key: string;clockInId?:string }) => {
-      const backend = currentApi();
-      return { backend, snapshot: await backend.clock(type, key,clockInId) };
+      return call(async backend => ({ backend, snapshot: await backend.clock(type, key,clockInId) }));
     },
     onSettled: () => {
       void qc.invalidateQueries({ queryKey: [...keys.all, 'pending-clock'] });
@@ -239,16 +281,19 @@ export const newIdempotencyKey = (): string => randomUUID();
 
 export function useSetTaskDone() {
   const qc = useQueryClient();
+  const call = workspaceCall();
   return useMutation({
-    mutationFn: ({ id, done }: { id: string; done: boolean }) => api.setTaskDone(id, done),
+    mutationFn: ({ id, done }: { id: string; done: boolean }) => call((client) => client.setTaskDone(id, done)),
     onMutate: async ({ id, done }) => {
+      const generation = scopeVersion;
       await qc.cancelQueries({ queryKey: keys.tasks() });
+      if (generation !== scopeVersion) return;
       const previous = qc.getQueryData<Awaited<ReturnType<typeof api.tasks>>>(keys.tasks());
       qc.setQueryData(keys.tasks(), previous?.map((t) => (t.id === id ? { ...t, status: done ? 'done' : 'todo' } : t)));
-      return { previous };
+      return { previous, generation };
     },
     onError: (_e, _v, ctx) => {
-      if (ctx?.previous !== undefined) qc.setQueryData(keys.tasks(), ctx.previous);
+      if (ctx?.generation === scopeVersion && ctx.previous !== undefined) qc.setQueryData(keys.tasks(), ctx.previous);
     },
     onSettled: () => qc.invalidateQueries({ queryKey: keys.tasks() }),
   });
@@ -256,24 +301,27 @@ export function useSetTaskDone() {
 
 export function useCreateTask() {
   const qc = useQueryClient();
+  const call = workspaceCall();
   return useMutation({
-    mutationFn: (input: NewTaskInput) => api.createTask(input),
+    mutationFn: (input: NewTaskInput) => call((client) => client.createTask(input)),
     onSuccess: () => qc.invalidateQueries({ queryKey: keys.tasks() }),
   });
 }
 
 export function useRequestTimeOff() {
   const qc = useQueryClient();
+  const call = workspaceCall();
   return useMutation({
-    mutationFn: (input: TimeOffInput) => api.requestTimeOff(input),
+    mutationFn: (input: TimeOffInput) => call((client) => client.requestTimeOff(input)),
     onSuccess: () => qc.invalidateQueries({ queryKey: keys.requests() }),
   });
 }
 
 export function useRequestOvertime() {
   const qc = useQueryClient();
+  const call = workspaceCall();
   return useMutation({
-    mutationFn: (input: OvertimeInput) => api.requestOvertime(input),
+    mutationFn: (input: OvertimeInput) => call((client) => client.requestOvertime(input)),
     onSuccess: () => {
       void qc.invalidateQueries({ queryKey: keys.requests() });
       void qc.invalidateQueries({ queryKey: keys.timesheets() });
@@ -282,20 +330,22 @@ export function useRequestOvertime() {
 }
 
 export function useDecide() {
-  const qc = useQueryClient();
+  const qc = useQueryClient(), call=workspaceCall();
   return useMutation({
+    networkMode:'always',gcTime:0,
     mutationFn: ({ id, decision, reason }: { id: string; decision: 'approve' | 'return'; reason?: string }) =>
-      api.decide(id, decision, reason),
-    onSettled: () => Promise.all(['approvals','tasks','team','timesheet','balances','weekly-time','my-team','notifications','roster','shifts','my-requests','payroll','working-hours','clock-activities','attendance','rosterPlanner'].map(
+      call(client=>client.decide(id, decision, reason)),
+    onSettled: () => Promise.all(['approvals','tasks','team','attendance-report','executive-report','profile','team-pulse','timesheet','balances','weekly-time','my-team','notifications','roster','shifts','my-requests','payroll','working-hours','clock-activities','attendance','rosterPlanner'].map(
       key => qc.invalidateQueries({queryKey:[...keys.all,key]}))),
   });
 }
 
 export function useTimesheetAction() {
   const qc = useQueryClient();
+  const call = workspaceCall();
   return useMutation({
     mutationFn: ({ action, periodStart, reason }: { action: TimesheetAction; periodStart: DateKey; reason?: string }) =>
-      api.timesheetAction(action, periodStart, reason),
+      call((client) => client.timesheetAction(action, periodStart, reason)),
     onSuccess: () => Promise.all(['timesheet', 'my-requests', 'weekly-time', 'approvals', 'notifications', 'payroll'].map(
       name => qc.invalidateQueries({ queryKey: [...keys.all, name] }),
     )),

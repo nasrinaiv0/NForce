@@ -205,6 +205,8 @@ interface RpcResult {
 
 function fakeClient(state: LiveRows, rpcs: Record<string, (args: Row) => RpcResult> = {}) {
   const calls: { fn: string; args: Row }[] = [];
+  const reads:string[]=[];
+  const windows:Record<string,string[]>={};
   const tables: Record<string, readonly unknown[]> = {
     attendance_events: state.events,
     approval_requests: state.requests,
@@ -219,13 +221,26 @@ function fakeClient(state: LiveRows, rpcs: Record<string, (args: Row) => RpcResu
     crm_accounts: state.accounts,
     audit_events: state.audit,
   };
-  const query = (all: readonly unknown[]) => {
+  const query = (all: readonly unknown[],table='directory') => {
+    reads.push(table);
+    const record=(v:string)=>{(windows[table]??=[]).push(v)};
     let rows = [...all] as Row[];
     const result = () => ({ data: rows, error: null });
     const q = {
       select: () => q,
-      eq: (col: string, v: unknown) => ((rows = rows.filter((r) => !(col in r) || r[col] === v)), q),
-      gte: (col: string, v: string) => ((rows = rows.filter((r) => !(col in r) || String(r[col]) >= v)), q),
+      eq: (col: string, v: unknown) => (record(col+'='+String(v)),(rows = rows.filter((r) => !(col in r) || r[col] === v)), q),
+      lt: (col: string, v: string) => (record(col+'<'+v),(rows = rows.filter((r) => !(col in r) || String(r[col]) < v)),q),
+      in: (col: string, vs:string[]) => ((rows = rows.filter((r) => !(col in r) || vs.includes(String(r[col])))),q),
+      gte: (col: string, v: string) => (record(col+'>='+v),(rows = rows.filter((r) => !(col in r) || String(r[col]) >= v)), q),
+      or: (expr:string,options?:{referencedTable:string}) => {
+        const from = expr.split('status.eq.pending,created_at.gte.')[1];
+        if (!from) throw new Error('Missing inbox condition');
+        rows = rows.filter(r=>{
+          const parent = options?.referencedTable==='approval_requests' ? state.requests.find(v=>v.id===r.request_id) : r;
+          return parent && (parent.status==='pending'||String(parent.created_at)>=from);
+        });
+        return q;
+      },
       order: () => q,
       limit: (n: number) => ((rows = rows.slice(0, n)), q),
       range: (a: number, b: number) => Promise.resolve({ data: rows.slice(a, b + 1), error: null }),
@@ -234,15 +249,20 @@ function fakeClient(state: LiveRows, rpcs: Record<string, (args: Row) => RpcResu
     return q;
   };
   const client = {
-    from: (t: string) => query(tables[t] ?? []),
+    from: (t: string) => query(tables[t] ?? [],t),
     rpc: (fn: string, args: Row = {}) => {
-      if (fn === 'org_directory') return query(state.directory);
+      if (fn === 'schedule_directory') return query(state.directory);
+      if (fn === 'report_time_inputs') {
+        const ret=rpcs[fn]?.(args)??{data:[]};
+        if(ret.error)return {order(){return this},range:()=>Promise.resolve({data:null,error:ret.error})};
+        return query(ret.data as readonly unknown[],'report_time_inputs');
+      }
       calls.push({ fn, args });
       const r = rpcs[fn]?.(args) ?? (fn === 'organization_identity' ? { data: { name: workspace.name, color: 'navy', logo: '', blocked: [] } } : {});
       return Promise.resolve({ data: r.data ?? null, error: r.error ?? null });
     },
   };
-  return { client: client as unknown as SupabaseClient, calls };
+  return { client: client as unknown as SupabaseClient, calls,reads,windows };
 }
 
 const make = (userId: string, rpcs?: Record<string, (args: Row) => RpcResult>) => {
@@ -253,6 +273,92 @@ const make = (userId: string, rpcs?: Record<string, (args: Row) => RpcResult>) =
 };
 
 describe('live backend', () => {
+  it('uses an approved midnight interval, the published assignment and local thresholds on every reporting surface', async () => {
+    const state=rows();
+    const start=state.events[0]!.occurred_at, end=state.events[1]!.occurred_at;
+    const gap={start:'2026-11-23T15:45:00Z',end:'2026-11-23T16:15:00Z'};
+    const events:LiveRows['events']=[state.events[0]!,
+      {...state.events[0]!,type:'break_start',id:'e3',idempotency_key:'pause-003',occurred_at:gap.start},
+      {...state.events[0]!,type:'break_end',id:'e4',idempotency_key:'resume-004',occurred_at:gap.end},
+      state.events[1]!];
+    const approved={
+      date:'2026-11-23',open:false,locked:false,pending:false,tags:[],tagsKnown:false,approvedOT:0,
+      rule:{...defaultHoursRule(),regular:450},
+      schedule:{source:'planner',rest:false,holiday:null,leave:'none',unpaid:0,pto:0,start:'2026-11-23T13:45:00Z',end:'2026-11-23T22:45:00Z'},
+      work:[{start,end:gap.start},{start:gap.end,end}], adjustments:[{minutes:30,ranges:[gap]}],
+    };
+    const {client}=fakeClient({...state,events},{report_time_inputs:(args)=>({data:[{
+      actor_id:args.p_actor,organization_id:args.p_organization_id,user_id:U(4),work_date:approved.date,
+      zone:workspace.timeZone,sampled_at:NOW.toISOString(),evidence:approved,
+    }]})});
+    const me=createLiveApi({client,workspace,userId:U(4),now:()=>NOW});
+    const manager=createLiveApi({client,workspace,userId:U(2),now:()=>NOW});
+    const expected={workedMinutes:539,overtimeMinutes:89,nightMinutes:478,lateMinutes:17};
+    expect((await me.attendanceReport({scope:'me'})).metrics).toMatchObject(expected);
+    expect((await me.timesheet()).totals).toMatchObject({worked:539,overtime:89,night:478});
+    expect((await manager.attendanceReport({scope:'team'})).people.find(i=>i.person.id===U(4))?.metrics).toMatchObject(expected);
+    expect((await manager.team()).find(i=>i.person.id===U(4))).toMatchObject({weekMinutes:539,weekOvertimeMinutes:89,weekNightMinutes:478});
+    expect((await manager.profile(UserId(U(4)))).attendance?.metrics).toMatchObject(expected);
+    expect((await me.attendance()).weekWorkedMinutes).toBe(539);
+  });
+
+  it('fails whole reports on unavailable, duplicate or mismatched scope evidence',async()=>{
+    const policy={organization_id:ORG,actor_id:U(4),user_id:null,work_date:'2026-11-23',zone:workspace.timeZone,
+      sampled_at:NOW.toISOString(),evidence:defaultHoursRule()};
+    for(const ret of [
+      {error:{code:'42501',message:'forbidden'}},{data:[policy,policy]},{data:[{...policy,actor_id:U(1)}]},
+      {data:[{...policy,organization_id:'another'}]},{data:[{...policy,user_id:U(3)}]},
+      {data:[{...policy,work_date:'2025-11-23'}]},{data:[{...policy,amount:1}]}
+    ]) {
+      const {api}=make(U(4),{report_time_inputs:()=>ret});
+      await expect(api.attendanceReport({scope:'me'})).rejects.toBeInstanceOf(ApiError);
+    }
+    const {api}=make(U(4),{report_time_inputs:()=>({data:[{...policy,evidence:{...defaultHoursRule(),regular:420}}]})});
+    expect((await api.attendanceReport({scope:'me'})).metrics.overtimeMinutes).toBe(119);
+  });
+
+  it('keeps old pending requests and their named reviewers in both inboxes',async()=>{
+    const original=rows();
+    const state={...original,requests:original.requests.map(r=>({...r,created_at:'2024-01-01T00:00:00Z'}))};
+    const {client}=fakeClient(state);
+    const lead=createLiveApi({client,workspace,userId:U(3),now:()=>NOW});
+    const me=createLiveApi({client,workspace,userId:U(4),now:()=>NOW});
+    expect(await lead.approvals()).toMatchObject([{id:'r1',canDecide:true}]);
+    expect(await me.myRequests()).toMatchObject([{id:'r1',status:'pending'}]);
+  });
+  it('fetches only attendance inputs and the requested person for a personal report and weekly sheet',async()=>{
+    const {client,reads,windows}=fakeClient(rows());
+    const api=createLiveApi({client,workspace,userId:U(4),now:()=>NOW});
+    await api.attendanceReport({scope:'me',weeks:4});
+    expect(reads.sort()).toEqual(['approval_requests','attendance_events','directory','holidays','report_time_inputs']);
+    for (const table of ['approval_requests','attendance_events'])
+      expect(windows[table]).toContain((table==='approval_requests'?'requester_id':'user_id')+'='+U(4));
+    reads.length=0;
+    await api.timesheet({periodStart:'2026-11-23'});
+    expect(reads.sort()).toEqual(['approval_requests','attendance_events','directory','holidays','payroll_periods','report_time_inputs','timesheets']);
+    expect(windows['timesheets']).toEqual(expect.arrayContaining(['user_id='+U(4),'period_start>=2026-11-23','period_start<2026-11-30']));
+    expect(windows['attendance_events']).toEqual(expect.arrayContaining(['occurred_at>=2026-11-20T16:00:00.000Z','occurred_at<2026-12-01T16:00:00.000Z']));
+    await expect(api.attendanceReport({scope:'me',weeks:999})).rejects.toMatchObject({code:'invalid'});
+  });
+  it('does not fetch unrelated payroll, CRM, requests or audit history to transfer an employee',async()=>{
+    const {client,reads}=fakeClient(rows(),{save_employee:()=>({data:U(4)})});
+    const api=createLiveApi({client,workspace,userId:U(1),now:()=>NOW});
+    await api.updateEmployee(UserId(U(4)),{title:'Dispatch'});
+    expect(reads).toEqual(['directory','directory']);
+  });
+  it('reads to the exact total even when the server enforces a smaller page limit, and rejects a changing total',async()=>{
+    const all=rows().directory;
+    const pages:number[]=[];
+    let drift=0;
+    const client={rpc:()=>({order:()=>({range:(a:number,b:number)=>{
+      pages.push(a);
+      return Promise.resolve({data:all.slice(a,Math.min(a+2,b+1)),count:all.length+(a?drift:0),error:null});
+    }})})} as unknown as SupabaseClient;
+    expect((await fetchLiveRows(client,ORG,'2026-11-24','Asia/Manila',[])).directory).toHaveLength(5);
+    expect(pages).toEqual([0,2,4]);
+    drift=1;
+    await expect(fetchLiveRows(client,ORG,'2026-11-24','Asia/Manila',[])).rejects.toMatchObject({code:'conflict'});
+  });
   it('limits personal and selected employee reads before pagination', async () => {
     const {client}=fakeClient(rows());
     const own=await fetchLiveRows(client, ORG, '2026-11-24','Asia/Manila',['events','requests','balances'],U(3));
@@ -657,6 +763,22 @@ describe('live backend', () => {
     await expect(invitations.accept(M(7))).rejects.toMatchObject({ code: 'forbidden' });
   });
 
+  it('writes dated templates and returns the original shift for earlier days', async () => {
+    const { api,calls,state }=make(U(2),{publish_weekly_schedule:(a)=>{
+      Object.assign(state.directory[3]!,{shift_start:a.p_shift_start,shift_end:a.p_shift_end,schedule_history:[
+        {start:'09:00',end:'18:00',restDays:[6,7]},
+        {start:'10:30',end:'19:00',restDays:[6,7],effectiveFrom:a.p_effective,mealStart:'13:45',mealMinutes:30}
+      ]});
+      return {};
+    }});
+    const p={start:'10:30',end:'19:00',restDays:[6,7],effectiveFrom:'2026-12-10',mealStart:'13:45',mealMinutes:30} as const;
+    await api.publishSchedule(UserId(U(4)),p);
+    expect(calls).toEqual([{fn:'publish_weekly_schedule',args:{p_membership_id:M(4),p_shift_start:p.start,p_shift_end:p.end,
+      p_rest_days:p.restDays,p_effective:p.effectiveFrom,p_meal_start:p.mealStart,p_meal_minutes:30}}]);
+    expect((await api.profile(UserId(U(4)))).pattern).toEqual(p);
+    expect((await api.teamSchedule('2026-12-09','2026-12-10')).find(r=>r.person.id===U(4))?.days.map(d=>d.cell)).toMatchObject([
+      {kind:'shift',minutes:480},{kind:'shift',minutes:480,mealMinutes:30}]);
+  });
   it('publishes a scoped weekly schedule and reads the changed shifts after reload', async () => {
     const { api, calls, state } = make(U(2), {
       set_member_schedule: (a) => {

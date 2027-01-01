@@ -80,15 +80,17 @@ export function useRosterSave() {
   });
 }
 
-/** Keep the ordinary schedule while a plan is loading. A published duty
- * can override a visible row only and never expands employee scope. */
+/** Never present the default pattern as an employee's verified assignment
+ * when the published schedule failed to load. Retry both scoped reads. */
 export function useScheduledShifts(from: DateKey, days: number) {
   const base = useShifts(from, days);
   const plan = useRosterPlanner(from, days);
-  return { ...base, data: base.data && plan.data && !plan.isError ? overlayShifts(base.data, plan.data) : base.data };
+  return { ...base, isError:base.isError||plan.isError,refetch:()=>Promise.all([base.refetch(),plan.refetch()]),
+     data: base.data && plan.data && !plan.isError && !base.isError ? overlayShifts(base.data, plan.data) : undefined };
 }
 export function useScheduledTeam(from: DateKey, days: number) {
   const base = useTeamSchedule(from, days);
   const plan = useRosterPlanner(from, days);
-  return { ...base, data: base.data && plan.data && !plan.isError ? overlayRoster(base.data, plan.data) : base.data };
+  return { ...base, isError:base.isError||plan.isError,refetch:()=>Promise.all([base.refetch(),plan.refetch()]),
+     data: base.data && plan.data && !plan.isError && !base.isError ? overlayRoster(base.data, plan.data) : undefined };
 }

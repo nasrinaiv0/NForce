@@ -1,7 +1,10 @@
+import { sampleReadiness } from './payrollReadiness';
+import {checkTeamPage} from './teamHours';
 import {demoSales} from './salesOpsDemo';
 import {demoPerformance} from './performanceDemo';
 import {matchReports} from './reportLookup';
 import {checkBatch,defaultRouting,readRouting,type RoutingRule} from './approvalRouting';
+import { lockedClassification, verifiedSessions, type ReportInputs } from './reportTime';
 import { createDemoHours } from './demoHours';
 import { correctSpans,subtractSpans,isPaid,type ShiftPlan,type HoursRule,type TimeSpan } from './hourLedger';
 import { publishedShift } from './publishedRoster';
@@ -9,7 +12,7 @@ import { bounds } from './rosterPlanner';
 import {demoViews} from './savedViews';
 import { batchSchema } from './directoryBatch';
 import {changeStructure,emptyStructure,visibleStructure} from './structure';
-import { applyRoleChange, profileFor, profileRestrictions, roleCatalogSchema, salesAccess, validateExport, type RoleCatalog, type ProfileControl } from './roleProfiles';
+import { applyRoleChange, profileFor, profileOperations, profileRestrictions, roleCatalogSchema, salesAccess, validateExport, type RoleCatalog, type ProfileControl } from './roleProfiles';
 import { blocking, changeSchema, emptyBusiness, settingsSchema, validTarget, type Identity, type Rule } from './organization';
 import { hasTeamTab, requireWeek, type TeamReport } from './workforce';
 import { createDemoAudits } from './auditWorkspace';
@@ -61,6 +64,7 @@ import {
   weightedMinutes,
   type ApprovalState,
   type AttendanceEvent,
+  type ClassifiedDay,
   type DayRecord,
   type Deal,
   type AttendanceEventType,
@@ -109,6 +113,7 @@ import {
   type RequestPayload,
   type SessionInfo,
   type Shift,
+  type WeeklySchedule,
   type TeamMember,
   type TimeOffInput,
   type TimesheetDay,
@@ -135,6 +140,7 @@ export type SheetState = { status: TimesheetStatus; history: TimesheetTransition
  * backend computes every view from it instead of generating demo data.
  */
 export interface Dataset {
+  readonly timeInputs?: ReportInputs;
   readonly organization: { readonly id: OrganizationId; readonly name: string; readonly timeZone: string };
   readonly actorId: UserId;
   readonly people: readonly DirectoryPerson[];
@@ -155,6 +161,7 @@ export interface Dataset {
 export interface MockApiOptions {
   /** Demo profile; each maps to a different person in the hierarchy. */
   readonly getPersona: () => RoleTemplate;
+  readonly sessionGeneration?: () => number;
   readonly now?: () => Date;
   readonly latencyMs?: number;
   /** Real data to compute from (live mode). Omit for the generated demo organization. */
@@ -180,6 +187,7 @@ const CX = TeamId('team_cx');
 const BILLING = TeamId('team_billing');
 
 export interface DirectoryPerson extends Person {
+  readonly patterns?: readonly WeeklySchedule[];
   readonly role: RoleTemplate;
   readonly managerId?: UserId;
   readonly teamId?: TeamId;
@@ -386,7 +394,7 @@ export function createMockApi(options: MockApiOptions): NForceApi {
   };
   const salesFor = (p: DirectoryPerson) => ds
     ? (p.id === ds.actorId ? options.viewerIdentity?.sales : undefined)
-    : salesAccess(profileFor(roles,p.id),restrictions.find(r => r.scope === 'employee' && r.id === p.id)?.sales);
+    : salesAccess(profileFor(roles,p.id),restrictions.find(r => r.scope === 'employee' && r.id === p.id)?.sales,blocking(restrictions,p.role,p.departmentId,p.id));
   const subjectOf = (p: DirectoryPerson): Subject => ({
     userId: p.id,
     organizationId: ORG_ID,
@@ -438,12 +446,44 @@ export function createMockApi(options: MockApiOptions): NForceApi {
   const weekStart = (d: DateKey) => addDays(d, 1 - isoWeekday(d));
   const ago = (minutes: number) => new Date(now().getTime() - minutes * 60_000).toISOString();
   const plusMinutes = (iso: string, minutes: number) => new Date(Date.parse(iso) + minutes * 60_000).toISOString();
-  const payCtx = (p: DirectoryPerson): PayContext => ({
-    timeZone: ZONE,
-    policy: PH_DEFAULT_PAY_POLICY,
-    isRestDay: (d) => p.restDays.includes(isoWeekday(d)),
-    holidayOn: (d) => HOLIDAYS[d]?.kind,
-  });
+  const clockText=(hm: readonly [number,number])=>hm.map(n=>String(n).padStart(2,'0')).join(':');
+  const ordinaryPattern=(p:DirectoryPerson):WeeklySchedule=>({start:clockText(p.shift.start),end:clockText(p.shift.end),restDays:p.restDays});
+  const weeklyAt=(p:DirectoryPerson,d:DateKey):WeeklySchedule=>
+    p.patterns?.findLast(row=>!row.effectiveFrom||row.effectiveFrom<=d)??ordinaryPattern(p);
+  const evidenceFor = (id:UserId,date:DateKey) => ds?.timeInputs?.days.get(id)?.get(date);
+  let ruleOn: (d:DateKey)=>HoursRule|undefined = (date)=>ds?.timeInputs?.policies.get(date);
+  const payCtx = (p: DirectoryPerson, date:DateKey): PayContext => {
+    const entry=evidenceFor(p.id,date);
+    const rule=entry?.day.rule??ruleOn(date);
+    const calendar=(d:DateKey)=>d===date?entry?.day.schedule:
+      entry?.day.nextCalendar&&d===addDays(date,1)?entry.day.nextCalendar:evidenceFor(p.id,d)?.day.schedule;
+    return {
+      calendarPremiums: true,
+      timeZone: entry?.zone??ZONE,
+      policy: rule ? {
+        ...PH_DEFAULT_PAY_POLICY, regularDailyMinutes:rule.regular, minimumOvertimeMinutes:rule.minimumOT,
+        nightStartMinute:rule.nightStart,nightEndMinute:rule.nightEnd,
+      }:PH_DEFAULT_PAY_POLICY,
+      isRestDay: (d) => calendar(d)?.rest??dutyFor(p,d).rest,
+      holidayOn: (d) => {
+        const plan=calendar(d);
+        return plan ? plan.holiday??undefined : HOLIDAYS[d]?.kind;
+      },
+    };
+  };
+  const classifyWork = (p: DirectoryPerson,sessions: WorkSession[]):ClassifiedDay[] => {
+    const byDate=new Map<DateKey,WorkSession[]>();
+    for (const session of sessions) {
+      const entries=byDate.get(session.workDate)??[];
+      entries.push(session);
+      byDate.set(session.workDate,entries);
+    }
+    return Array.from(byDate.keys()).sort().flatMap(date=>{
+      const verified=evidenceFor(p.id,date);
+      const frozen=verified&&lockedClassification(verified.day);
+      return frozen?[frozen]:classifySessions(byDate.get(date)!,payCtx(p,date));
+    });
+  };
 
   // ------------------------------------------------------------ schedules
   const onLeave = new Set<string>(); // `${userId}|${date}`
@@ -457,18 +497,32 @@ export function createMockApi(options: MockApiOptions): NForceApi {
   let paidLunchOn: (d: DateKey) => boolean = () => false;
   let lookupDuty: (id: string, d: DateKey) => ReturnType<typeof publishedShift> = () => undefined;
   const dutyFor = (p: DirectoryPerson, d: DateKey, baseline=false, paidLunch=paidLunchOn(d)) => {
+    const verified = !baseline ? evidenceFor(p.id,d) : undefined;
+    if(verified) {
+      // A missing historical schedule stays unavailable after close.
+      const plan=verified.day.schedule;
+      return {start:plan?.start??at(d,0,0),end:plan?.end??at(d,0,0),scheduled:!!plan?.start&&!!plan.end,
+        assignment:undefined,source:plan?.source??'snapshot' as const,rest:plan?.rest??true,holiday:plan?.holiday??null,
+        leave:plan?.leave==='full'||plan?.leave==='day_off',half:undefined,pto:plan?.pto??0,mealStart:plan?.mealStart,
+        breakMinutes:plan?.unpaid??0,unpaid:plan?.unpaid??0,
+        minutes:plan?.start&&plan.end?(Date.parse(plan.end)-Date.parse(plan.start))/60000-plan.unpaid:0};
+    }
     const key=p.id+'|'+d;
     const half=halves.get(key);
     const holiday=HOLIDAYS[d]?.kind??null;
     const leave=onLeave.has(key);
     const assignment=(baseline&&!half&&!leave)||holiday==='regular'?undefined:lookupDuty(p.id,d);
-    const rest=assignment===undefined?p.restDays.includes(isoWeekday(d)):assignment===null;
+    const weekly=weeklyAt(p,d);
+    const rest=assignment===undefined?weekly.restDays.includes(isoWeekday(d)):assignment===null;
     const source=assignment===undefined?'weekly' as const:'planner' as const;
     const assigned=assignment?bounds(d,assignment,ZONE):undefined;
-    let start=assigned?.start??at(d,p.shift.start[0],p.shift.start[1]);
-    let end=assigned?.end??at(p.shift.night===true?addDays(d,1):d,p.shift.end[0],p.shift.end[1]);
+    const clock=(value:string,night=false)=>at(night?addDays(d,1):d,Number(value.slice(0,2)),Number(value.slice(3)));
+    let start=assigned?.start??clock(weekly.start);
+    let end=assigned?.end??clock(weekly.end,weekly.end<weekly.start);
     const span=Math.round((Date.parse(end)-Date.parse(start))/60000);
-    const meal=assignment?.breakMinutes??(span>60?60:0);
+    const meal=assignment?.breakMinutes??weekly.mealMinutes??(span>60?60:0);
+    const mealStart=!assignment&&weekly.mealStart&&!half&&!leave&&!paidLunch&&!rest&&holiday!=='regular'
+     ?clock(weekly.mealStart,weekly.mealStart<weekly.start):undefined;
     const paid=rest||holiday==='regular'?0:span-(paidLunch?0:meal);
     const scheduled=p.scheduleAvailable!==false&&!rest&&!leave&&holiday!=='regular';
     let pto=leave?paid:0;
@@ -478,7 +532,7 @@ export function createMockApi(options: MockApiOptions): NForceApi {
       if(half==='am')start=plusMinutes(end,-(paid-first));
       else end=plusMinutes(start,first);
     }
-    return {start,end,scheduled,assignment,source,rest,holiday,leave,half,pto,
+    return {start,end,scheduled,assignment,source,rest,holiday,leave,half,pto,mealStart,
       breakMinutes:half||!scheduled?0:meal,unpaid:paidLunch||half||!scheduled?0:meal,
       minutes:scheduled?paid-pto:0};
   };
@@ -781,6 +835,7 @@ export function createMockApi(options: MockApiOptions): NForceApi {
    * attendance record intact, including the actual unpaid pauses. */
   const effectiveSessions=(p:DirectoryPerson,start:DateKey,end:DateKey):WorkSession[]=>{
     const original=sessionsIn(p,start,end);
+    if(ds) return verifiedSessions(original,ds.timeInputs?.days.get(p.id),start,end);
     const edits=workforce.changes(p.id,start,end).flatMap(({row})=>row.status==='approved'&&row.ranges?[row]:[]);
     if(!edits.length)return original;
     const dates=new Set(edits.map(r=>r.workDate));
@@ -793,12 +848,17 @@ export function createMockApi(options: MockApiOptions): NForceApi {
     }
     return results.sort((a,b)=>Date.parse(a.clockIn)-Date.parse(b.clockIn));
   };
-  const unplacedDelta=(id:UserId,start:DateKey)=>workforce.forWeek(id,start).reduce((n,c)=>n+
-     (c.row.status==='approved'&&!c.row.ranges?c.row.deltaMinutes:0),0);
+  const unplacedOn = (id: UserId,date: DateKey) => {
+    const source = evidenceFor(id,date)?.day;
+    if (source) return (source.unplaced??0)+source.adjustments.reduce((n,c)=>n+(c.ranges.length?0:c.minutes),0);
+    if (ds) return 0;
+    return workforce.changes(id,date,date).reduce((n,c)=>n+(c.row.status==='approved'&&!c.row.ranges?c.row.deltaMinutes:0),0);
+  };
+  const unplacedDelta=(id:UserId,start:DateKey)=>dateRange(start,addDays(start,6)).reduce((n,d)=>n+unplacedOn(id,d),0);
   const classify = (p: DirectoryPerson, start: DateKey): TimesheetDay[] => {
     const sessions = effectiveSessions(p, start, addDays(start, 6));
     const raw=sessionsIn(p,start,addDays(start,6));
-    return classifySessions(sessions, payCtx(p)).map((day) => {
+    return classifyWork(p,sessions).map((day) => {
       const rs = overtimeRequests(p, day.date);
       const daySessions = sessions.filter((s: WorkSession) => s.workDate === day.date);
       const breakMinutes = raw.filter(s=>s.workDate===day.date).reduce((n, s) => n + Math.round(sessionTotals(s, now()).breakMs / 60_000), 0);
@@ -810,7 +870,7 @@ export function createMockApi(options: MockApiOptions): NForceApi {
         ...day,
         ...(firstIn !== undefined ? { firstIn } : {}),
         ...(lastOut !== undefined ? { lastOut } : {}),
-        overtime: authorizeOvertime(day, otMinutes(rs, 'approved')),
+        overtime: authorizeOvertime(day, evidenceFor(p.id,day.date)?.day.locked ? day.overtimeMinutes : otMinutes(rs, 'approved')),
         pendingOvertimeMinutes: otMinutes(rs, 'pending'),
         breakMinutes,
         ...(holiday !== undefined ? { holidayName: holiday.name } : {}),
@@ -853,6 +913,7 @@ export function createMockApi(options: MockApiOptions): NForceApi {
     addDays(start, 6) < today() && !lockedPeriods.has(start) &&
     !sessionsIn(p, start, addDays(start, 6)).some(s => s.clockOut === undefined) &&
     !workforce.forWeek(p.id, start).some(c => c.row.status === 'pending') &&
+    !dateRange(start,addDays(start,6)).some(d=>evidenceFor(p.id,d)?.day.pending) &&
     sheetTotals(p, start).minutes > 0;
 
   if (ds === undefined) {
@@ -909,9 +970,11 @@ export function createMockApi(options: MockApiOptions): NForceApi {
   const memberStatus = (p: DirectoryPerson) => {
     const d = today();
     const replay = replayOf(p.id);
-    const session = replay.sessions.find((s) => s.clockOut === undefined) ?? [...replay.sessions].reverse().find((s) => s.workDate === d);
+    const sessions = effectiveSessions(p,d,d);
+    const session = replay.sessions.find((s) => s.clockOut === undefined) ?? sessions[0];
     const isToday = session !== undefined && session.workDate === d;
-    const todayMinutes = session !== undefined && (isToday || session.clockOut === undefined) ? Math.floor(sessionTotals(session, now()).workedMs / 60_000) : 0;
+    const todayMinutes = session && !isToday ? Math.floor(sessionTotals(session, now()).workedMs / 60_000)
+      : Math.max(0,Math.floor(sessions.reduce((n,s)=>n+sessionTotals(s,now()).workedMs,0)/60_000)+unplacedOn(p.id,d));
     const scheduled = isScheduled(p, d);
     const window = shiftWindow(p, d);
     const late = isToday && scheduled ? Math.round((Date.parse(session.clockIn) - Date.parse(window.start)) / 60_000) : 0;
@@ -938,7 +1001,7 @@ export function createMockApi(options: MockApiOptions): NForceApi {
     const ws = weekStart(today());
     return people().filter((p) => p.id !== me.id && can('attendance.view', p) &&
       ((me.role !== 'supervisor' && me.role !== 'manager') || workforce.scope(me, p.id))).map((p) => {
-      const days = classifySessions(effectiveSessions(p, ws, addDays(ws, 6)), payCtx(p));
+      const days = classifyWork(p,effectiveSessions(p, ws, addDays(ws, 6)));
       const open = replayOf(p.id).sessions.find((s) => s.clockOut === undefined && s.workDate >= ws);
       const openMinutes = open !== undefined ? Math.floor(sessionTotals(open, now()).workedMs / 60_000) : 0;
       const manager = p.managerId !== undefined ? byId.get(p.managerId) : undefined;
@@ -964,9 +1027,9 @@ export function createMockApi(options: MockApiOptions): NForceApi {
     const open = replay.sessions.find((s) => s.clockOut === undefined);
     const todays = open ?? [...replay.sessions].reverse().find((s) => s.workDate === d);
     const ws = weekStart(d);
-    const weekWorkedMinutes = Math.floor(
-      replay.sessions.filter((s) => s.workDate >= ws).reduce((sum, s) => sum + sessionTotals(s, t).workedMs, 0) / 60_000,
-    );
+    const weekWorkedMinutes = Math.max(0, Math.floor(
+      effectiveSessions(p,ws,d).reduce((sum, s) => sum + sessionTotals(s, t).workedMs, 0) / 60_000,
+    )+unplacedDelta(p.id,ws));
     const scheduledTodayMinutes = dutyFor(p,open?.workDate??d).minutes;
     return {
       status: replay.status,
@@ -1008,24 +1071,30 @@ export function createMockApi(options: MockApiOptions): NForceApi {
   /** One record per person per day: the single source for every attendance report. */
   const recordsFor = (p: DirectoryPerson, from: DateKey, to: DateKey): DayRecord[] => {
     const replay = replayOf(p.id);
-    const sessions = replay.sessions.filter((x) => x.workDate >= from && x.workDate <= to);
-    const classified = new Map(classifySessions(sessions, payCtx(p)).map((d) => [d.date, d]));
+    const sessions = effectiveSessions(p, from, to);
+    const missedDays = new Set(replay.sessions.filter((s) => s.clockOut === undefined &&
+      replay.exceptions.some((x) => x.kind === 'missed_clock_out' && x.at === s.clockIn)).map(s => s.workDate));
+    const classified = new Map(classifyWork(p,sessions).map((d) => [d.date, d]));
     return dateRange(from, to).map((d) => {
       const session = sessions.find((x) => x.workDate === d);
-      const missed =
-        session !== undefined && session.clockOut === undefined && replay.exceptions.some((x) => x.kind === 'missed_clock_out' && x.at === session.clockIn);
-      const holiday = HOLIDAYS[d]?.kind;
+      const missed = missedDays.has(d);
+      const verified=evidenceFor(p.id,d)?.day;
+      const holiday = verified?.schedule ? verified.schedule.holiday??undefined : HOLIDAYS[d]?.kind;
       const c = classified.get(d);
-      return buildDayRecord({
+      const record = buildDayRecord({
         userId: p.id,
         date: d,
-        ...(isWorkday(p, d) ? { scheduledStart: shiftWindow(p, d).start } : {}),
-        onLeave: onLeave.has(`${p.id}|${d}`),
+        ...(isScheduled(p,d) ? { scheduledStart: shiftWindow(p, d).start } : {}),
+        onLeave: verified?.schedule ? ['full','day_off'].includes(verified.schedule.leave) : onLeave.has(`${p.id}|${d}`),
         ...(holiday !== undefined ? { holiday } : {}),
         ...(session !== undefined ? { clockIn: session.clockIn } : {}),
         ...(c !== undefined ? { classified: c } : {}),
         missedPunch: missed,
       });
+      // A legacy minute-only correction affects totals without inventing an
+      // arrival, night work, a premium or a clock-out.
+      const delta=unplacedOn(p.id,d);
+      return delta ? {...record,workedMinutes:Math.max(0,record.workedMinutes+delta)} : record;
     });
   };
 
@@ -1068,7 +1137,11 @@ export function createMockApi(options: MockApiOptions): NForceApi {
           name: p.name,
           days: classify(p, start),
           approvedOvertime: approved,
-          timeReview: workforce.forWeek(p.id,start).some(c=>c.row.status!=='returned'),
+          timeReview: workforce.forWeek(p.id,start).some(c=>c.row.status!=='returned') ||
+            dateRange(start,addDays(start,6)).some(d=>{
+              const item=evidenceFor(p.id,d)?.day;
+              return item&&!item.locked&&(item.pending||item.adjustments.length>0);
+            }),
           timesheetStatus: stateOf(p.id, start).status,
           missedPunches: recordsFor(p, start, addDays(start, 6)).filter((x) => x.missedPunch).length,
         };
@@ -1181,7 +1254,11 @@ export function createMockApi(options: MockApiOptions): NForceApi {
   const readNotifications = new Set<string>();
 
   const respond = async <T>(fn: () => T): Promise<T> => {
+    const persona = options.getPersona();
+    const generation = options.sessionGeneration?.();
     await delay(latency);
+    if (persona !== options.getPersona() || generation !== options.sessionGeneration?.())
+      throw new ApiError('forbidden', 'Your workspace changed. Reopen this view.');
     return fn();
   };
 
@@ -1210,10 +1287,10 @@ export function createMockApi(options: MockApiOptions): NForceApi {
   }
   const planFor=(p:DirectoryPerson,d:DateKey,r:HoursRule):ShiftPlan|null=>{
     if(p.scheduleAvailable===false)return null;
-    const {holiday,rest,start,end,scheduled,source,leave,half,pto,unpaid}=dutyFor(p,d,false,isPaid('lunch',r));
+    const {holiday,rest,start,end,scheduled,source,leave,half,pto,unpaid,mealStart}=dutyFor(p,d,false,isPaid('lunch',r));
     const off=leave&&requests.some(rec=>rec.state.status==='approved'&&rec.state.requesterId===p.id&&rec.payload.kind==='day_off'&&
         rec.payload.start<=d&&rec.payload.end>=d);
-    return {holiday,rest,start:scheduled?start:null,end:scheduled?end:null,source,unpaid,
+    return {holiday,rest,start:scheduled?start:null,end:scheduled?end:null,source,unpaid,...(mealStart?{mealStart}:{}),
       pto:off?0:Math.min(1440,pto),leave:leave?off?'day_off':'full':half&&scheduled?'half':'none'};
   };
   const hourData:ReturnType<typeof createDemoHours>=createDemoHours({
@@ -1234,11 +1311,21 @@ export function createMockApi(options: MockApiOptions): NForceApi {
     changes:(id,d)=>workforce.forWeek(id,weekStart(d)).map(c=>c.row).filter(r=>r.workDate===d),
     startUnpaid:(key,at)=>recordPunch('break_start',key,at)
   });
-  paidLunchOn=hourData.paidLunchOn;
+  if(!ds)ruleOn=hourData.ruleFor;
+  paidLunchOn=(d)=>{ const rule=ruleOn(d); return rule ? isPaid('lunch',rule) : false; };
 
   // ------------------------------------------------------------ API
   const api:NForceApi={
     ...hourData.api,
+    workingHoursPage:async p=>{
+      const me=actor().id;
+      checkTeamPage(p,me);
+      const roster=await api.hourRoster();
+      if(p.userIds.some(id=>!roster.people.some(m=>m.userId===id)))throw new ApiError('forbidden','Team unavailable.');
+      const results=await Promise.all(p.userIds.map(userId=>api.workingHours({userId,from:p.from,to:p.to})));
+      if(actor().id!==me)throw new ApiError('forbidden','Workspace changed.');
+      return results;
+    },
     hourRoster:()=>respond(()=>{
       const me=actor();
       if(ds)throw new ApiError('forbidden','Use the verified workspace.');
@@ -1249,7 +1336,7 @@ export function createMockApi(options: MockApiOptions): NForceApi {
         const managers=(scope.depth<0 ? chain : chain.slice(0,scope.depth)).map(id=>person(id).name);
         return [{userId:p.id,name:p.name,managers,team:p.teamName??null,department:DEPARTMENTS[p.departmentId]??null}];
       });
-      return {organizationId:ORG_ID,viewerId:me.id,people:list.sort((a,b)=>a.name.localeCompare(b.name)||a.userId.localeCompare(b.userId))};
+      return {organizationId:ORG_ID,viewerId:me.id,...(Object.keys(hourData.labels()).length?{labels:hourData.labels()}:{}),people:list.sort((a,b)=>a.name.localeCompare(b.name)||a.userId.localeCompare(b.userId))};
     }),
     ...sales.api,
     ...demoPerformance({
@@ -1353,14 +1440,15 @@ export function createMockApi(options: MockApiOptions): NForceApi {
       const me=actor();
       if(!isOwner(me))throw new ApiError('forbidden','Only owners can change roles.');
       roles=applyRoleChange(roles,version,change,people().filter(p=>p.role!=='owner'&&p.id!==me.id).map(p=>p.id),()=>nextId('profile'));
-      audit(me.id,'access.'+change.kind,'Revision '+roles.version+' · '+(change.id??roles.profiles.at(-1)?.id??'default')+
-        (change.kind==='assign'?' · '+change.users.length:''));
+      audit(me.id,'access.'+change.kind,'Revision '+roles.version+' · '+(change.kind==='set'?change.userId+' · '+change.ids.length:
+        (change.id??(change.kind==='save'?roles.profiles.at(-1)?.id:'default'))+('users' in change?' · '+change.users.length:'')));
       return roleCatalogSchema.parse(roles);
     }),
     authorizeExport: (area,format,count) => respond(() => {
       const me=actor();
       if(ds || offboarded.has(me.id))throw new ApiError('forbidden','Unavailable.');
       validateExport(limitsOf(me),area,format,count);
+      if(area==='sales'&&!salesVisible(me))throw new ApiError('forbidden','Sales access required.');
       audit(me.id,'table.export',area+' · '+format+' · '+count);
     }),
     organizationSettings: () => respond(settings),
@@ -1403,7 +1491,7 @@ export function createMockApi(options: MockApiOptions): NForceApi {
         return {
           user: view(me),
           organization: { id: ORG_ID, name: business.name, timeZone: ZONE },
-          identity: { ...(limitsOf(me)?{limits:[...(limitsOf(me)??[])],profileName:profileFor(roles,me.id)?.name}:{}), sales: salesFor(me), name: business.name, logo: business.logo, color: business.color, blocked: blocking(restrictions, me.role, me.departmentId, me.id) },
+          identity: { ...(limitsOf(me)?{limits:[...(limitsOf(me)??[])],profileName:profileFor(roles,me.id)?.name}:{}), sales: salesFor(me), name: business.name, logo: business.logo, color: business.color, blocked: profileOperations(blocking(restrictions, me.role, me.departmentId, me.id), limitsOf(me)) },
           role: me.role,
           ...(me.teamName !== undefined ? { teamName: me.teamName } : {}),
           ...(manager !== undefined ? { manager: view(manager) } : {}),
@@ -1482,9 +1570,9 @@ export function createMockApi(options: MockApiOptions): NForceApi {
             const w=dutyFor(p,d,true);
             let cell: RosterCell;
             if (onLeave.has(`${p.id}|${d}`)) cell = { kind: 'leave' };
-            else if (holiday?.kind === 'regular' && !p.restDays.includes(isoWeekday(d))) cell = { kind: 'holiday', name: holiday.name };
+            else if (holiday?.kind === 'regular' && !w.rest) cell = { kind: 'holiday', name: holiday.name };
             else if (!w.scheduled) cell = { kind: 'off' };
-            else cell = {kind:'shift',start:w.start,end:w.end,night:localDateKey(new Date(w.end),ZONE)!==d,minutes:w.minutes};
+            else cell = {kind:'shift',start:w.start,end:w.end,night:localDateKey(new Date(w.end),ZONE)!==d,minutes:w.minutes,mealMinutes:w.breakMinutes};
             return {date:d,cell,paidLunch:paidLunchOn(d)};
           });
           return {
@@ -1637,7 +1725,8 @@ export function createMockApi(options: MockApiOptions): NForceApi {
           .filter((r) => {
             if (r.state.requesterId === me.id) return false;
             const inChain = r.state.steps.some((s) => s.approverId === me.id);
-            return inChain || can(VIEW_PERMISSION[r.kind], person(r.state.requesterId));
+            const requester = person(r.state.requesterId);
+            return can(VIEW_PERMISSION[r.kind], requester) || (inChain && can(DECIDE_PERMISSION[r.kind], requester));
           })
           .map((r) => toItem(r, me));
       }),
@@ -1830,7 +1919,7 @@ export function createMockApi(options: MockApiOptions): NForceApi {
         const byUser = new Map(subjects.map((p) => [p.id as string, p]));
         const groupOf = (r: DayRecord) => groupName(byUser.get(r.userId) ?? me);
 
-        const laborMix = summarizePayLines(subjects.flatMap((p) => classifySessions(effectiveSessions(p, from, to), payCtx(p))));
+        const laborMix = summarizePayLines(subjects.flatMap((p) => classifyWork(p,effectiveSessions(p, from, to))));
         const teams = summarizeBy(current, groupOf).map((g) => ({
           name: g.key,
           headcount: subjects.filter((p) => groupName(p) === g.key).length,
@@ -1889,11 +1978,18 @@ export function createMockApi(options: MockApiOptions): NForceApi {
       respond(() => {
         const target = person(id);
         if (!memberAccess(actor(), target).canSchedule) throw new ApiError('forbidden', 'Cannot change this schedule.');
-        const { start, end, restDays } = scheduleForSave(pattern);
+        const last=target.patterns?.at(-1);
+        const saved=scheduleForSave(pattern,today(),last?.effectiveFrom);
+        const {start,end,restDays}=saved;
+        const effectiveFrom=saved.effectiveFrom??addDays(today(),1);
         const hm = (v: string): [number, number] => [Number(v.slice(0, 2)), Number(v.slice(3))];
         const shift = { start: hm(start), end: hm(end), ...(start > end ? { night: true } : {}) };
-        if (target.shift.start.join() === shift.start.join() && target.shift.end.join() === shift.end.join() && target.restDays.join() === restDays.join()) return;
-        replacePerson({ ...target, shift, restDays });
+        const patterns=[...(target.patterns??[ordinaryPattern(target)]),{...saved,effectiveFrom}];
+        const next={...target,shift,restDays,patterns};
+        const preceding=dutyFor(target,addDays(effectiveFrom,-1)), upcoming=dutyFor(next,effectiveFrom);
+        if(preceding.scheduled&&upcoming.scheduled&&Date.parse(preceding.end)>Date.parse(upcoming.start))
+          throw new ApiError('invalid','The new pattern overlaps the previous shift.');
+        replacePerson(next);
         audit(actor().id, 'schedule.updated', target.name);
       }),
 
@@ -2040,12 +2136,13 @@ export function createMockApi(options: MockApiOptions): NForceApi {
         // Overtime this month (timesheet access).
         const monthStart = `${today().slice(0, 8)}01` as DateKey;
         const overtime = sees('timesheet.view')
-          ? classifySessions(effectiveSessions(p, monthStart, today()), payCtx(p)).reduce(
+          ? classifyWork(p,effectiveSessions(p, monthStart, today())).reduce(
               (acc, day) => {
                 const rs = overtimeRequests(p, day.date);
                 return {
                   workedMinutes: acc.workedMinutes + day.overtimeMinutes,
-                  approvedMinutes: acc.approvedMinutes + authorizeOvertime(day, otMinutes(rs, 'approved')).approvedMinutes,
+                  approvedMinutes: acc.approvedMinutes + authorizeOvertime(day, evidenceFor(p.id,day.date)?.day.locked
+                    ? day.overtimeMinutes : otMinutes(rs, 'approved')).approvedMinutes,
                   pendingMinutes: acc.pendingMinutes + otMinutes(rs, 'pending'),
                 };
               },
@@ -2064,7 +2161,7 @@ export function createMockApi(options: MockApiOptions): NForceApi {
             .map((x) => ({ person: view(x), role: x.role, ...(x.teamName !== undefined ? { teamName: x.teamName } : {}), reports: people().filter((y) => y.managerId === x.id).length })),
           access: memberAccess(me, p),
           canViewRecord: sensitive,
-          ...(seesSchedule(p) ? { pattern: { start: fmt(p.shift.start), end: fmt(p.shift.end), restDays: p.restDays } } : {}),
+          ...(seesSchedule(p) ? { pattern: p.patterns?.at(-1)??ordinaryPattern(p) } : {}),
           location: isMe || sees('people.view') || seesSchedule(p) ? p.location : '',
           shift: seesSchedule(p) ? `${fmt(p.shift.start)}–${fmt(p.shift.end)}` : '—',
           restDays: seesSchedule(p) ? p.restDays : [],
@@ -2138,6 +2235,13 @@ export function createMockApi(options: MockApiOptions): NForceApi {
         audit(me.id, 'payroll.locked', periodStart);
       }),
 
+    payrollReadiness: (params) => respond(() => {
+      const me = actor();
+      if (ds || me.role !== 'payroll' || !authorize(subjectOf(me),'payroll.prepare',{organizationId:ORG_ID},now()).allowed ||
+          !authorize(subjectOf(me),'timesheet.lock',{organizationId:ORG_ID},now()).allowed)
+        throw new ApiError('forbidden','Review unavailable.');
+      return sampleReadiness(params,{organizationId:ORG_ID,actor:me.id},HOLIDAYS);
+    }),
     admin: () =>
       respond((): AdminOverview => {
         const me = actor();

@@ -3,7 +3,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { router } from 'expo-router';
 import { useState } from 'react';
 import { View } from 'react-native';
-import { api, keys } from '@/data/queries';
+import { workspaceCall, keys } from '@/data/queries';
 import type { TeamReport } from '@/data/workforce';
 import { useViewerKey } from '@/data/workforceQueries';
 import { useI18n } from '@/i18n';
@@ -17,10 +17,11 @@ import { Notice, RecordPanel } from './Workspace';
 export function ReportTasks({ report, roster }: { report: TeamReport; roster: TeamReport[] }) {
   const i = useI18n();
   const viewer = useViewerKey();
+  const call = workspaceCall(viewer);
   const qc = useQueryClient();
   const tasks = useQuery({
     queryKey: [...keys.tasks(), ...viewer, report.userId],
-    queryFn: () => api.tasks(report.userId),
+    queryFn: () => call(client => client.tasks(report.userId)),
     retry: false,
     gcTime: 0,
     refetchInterval: 30000,
@@ -29,7 +30,7 @@ export function ReportTasks({ report, roster }: { report: TeamReport; roster: Te
   const [selected, setSelected] = useState('');
   const [next, setNext] = useState('');
   const move = useMutation({
-    mutationFn: () => api.reassignTask(selected, report.userId, UserId(next)),
+    mutationFn: () => call(client => client.reassignTask(selected, report.userId, UserId(next))),
     onSuccess: () => setSelected(''),
     onSettled: () => qc.invalidateQueries({ queryKey: keys.tasks() }),
   });

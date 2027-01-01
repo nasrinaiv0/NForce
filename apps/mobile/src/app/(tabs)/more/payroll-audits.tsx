@@ -1,3 +1,4 @@
+import {TeamHoursBrowser} from '@/components/TeamHours';
 import {HoursTable,WorkingHoursBrowser} from '@/components/HoursTable';
 import {useCopy} from '@/i18n/copy';
 import { useTableFilter } from '@/state/listViews';
@@ -18,7 +19,7 @@ import { Touchable } from '@/components/Touchable';
 import { DeskField, DeskTabs, Facts, Notice, PersonCell, RecordPanel, matches, sortRows } from '@/components/Workspace';
 import { formatPhpCents } from '@/data/accountingReview';
 import { payrollAuditFindings, payrollAuditFindingLabel, type PayrollAuditFinding, type PayrollAuditRow } from '@/data/payrollAudit';
-import { api, keys, useDirectory, useSession } from '@/data/queries';
+import { workspaceCall, keys, useDirectory, useSession } from '@/data/queries';
 import { useViewerKey } from '@/data/workforceQueries';
 import { useTheme } from '@/design/theme';
 import { useResponsive } from '@/hooks/useResponsive';
@@ -39,7 +40,7 @@ const status = (r: PayrollAuditRow, i: I18n) => {
   if (r.releaseStatus === 'released') return i.t('audit.released');
   return i.t(r.canRequestRelease ? 'audit.confirmed' : 'audit.unreleased');
 };
-type Scope = 'self' | 'team' | 'payroll' | 'hours';
+type Scope = 'self' | 'team' | 'payroll' | 'hours' | 'comparison';
 
 export default function PayrollAudits() {
   const viewer = useViewerKey();
@@ -50,6 +51,7 @@ function AuditList() {
   const i = useI18n();
   const viewer = useViewerKey();
   const client=useQueryClient();
+  const call = workspaceCall(viewer);
   const session = useSession();
   const { width } = useResponsive();
   const compact = width < 980;
@@ -58,7 +60,9 @@ function AuditList() {
   const l=useCopy();
   const lead=['manager','supervisor'].includes(session.data?.role??'');
   const showHours=!!session.data?.modules.includes('timesheets');
-  const hoursView=showHours&&(scope==='hours'||(!scope&&lead));
+  const canCompare=showHours&&(lead||session.data?.role==='payroll');
+  const comparison=canCompare&&scope==='comparison';
+  const hoursView=showHours&&(comparison||scope==='hours'||(!scope&&lead));
   const [search, setSearch] = useState('');
   const [criteria, setCriteria] = useTableFilter('payroll-audits');
   const directory = useDirectory(!hoursView && scope !== 'self' && ['manager', 'supervisor', 'payroll'].includes(session.data?.role ?? ''));
@@ -68,7 +72,7 @@ function AuditList() {
   const [message, setMessage] = useState('');
   const query = useQuery({
     queryKey: [...keys.all, 'payroll-audits', ...viewer],
-    queryFn: () => api.payrollAudits(),
+    queryFn: () => call(api => api.payrollAudits()),
     enabled: !!viewer[2]&&!hoursView,
     staleTime: 0,
     gcTime: 0,
@@ -80,7 +84,7 @@ function AuditList() {
   const role=session.data.role;
   const data=query.isError?[]:(query.data??[]);
   const primary:Scope=role==='payroll'?'payroll':lead?'team':'self';
-  const current=hoursView?'hours':scope==='hours'?primary:scope??primary;
+  const current=comparison?'comparison':hoursView?'hours':scope==='hours'||scope==='comparison'?primary:scope??primary;
   const visible = data.filter((r) => r.scope === current);
   const fields = (r: PayrollAuditRow) => ({
     ...(current === 'self' ? {} : lookup(r.userId)),
@@ -204,6 +208,7 @@ function AuditList() {
             }}
             options={[
               ...(showHours?[{ id: 'hours' as const,label:l('Working hours','Horas trabajadas','Oras ng trabaho') }]:[]),
+              ...(canCompare?[{id:'comparison' as const,label:l('Team hours','Horas del equipo','Oras ng team'),short:l('Team hours','Equipo','Team')}]:[]),
               ...(primary!=='self'?[{ id: primary, label: primary==='team'? l('Completed audits','Auditorías terminadas','Tapos na pagsusuri'):i.t('module.payroll') }]:[]),
               { id: 'self', label: i.t('audit.personal') },
             ]}
@@ -227,7 +232,7 @@ function AuditList() {
           {i.t('audit.demo')}
         </Text>
       )}
-      {hoursView?<WorkingHoursBrowser session={session.data}/>:query.isError?<ErrorState message={i.t('audit.recheck')} onRetry={()=>void query.refetch()}/>:!query.data?<LoadingBlock/>:<>
+      {comparison?<TeamHoursBrowser session={session.data}/>:hoursView?<WorkingHoursBrowser session={session.data}/>:query.isError?<ErrorState message={i.t('audit.recheck')} onRetry={()=>void query.refetch()}/>:!query.data?<LoadingBlock/>:<>
       {message && <Notice>{message}</Notice>}
       <GridTable tools={{id:'payroll-audits',area:'payroll'}}
         columns={columns}
@@ -275,15 +280,16 @@ function AuditDetails({
   const i = useI18n();
   const t = useTheme();
   const qc = useQueryClient();
+  const call = workspaceCall(useViewerKey());
   const [outcome, setOutcome] = useState<PayrollAuditFinding>();
   const [note, setNote] = useState('');
   const mut = useMutation({
-    mutationFn: async (action: 'finish' | 'prepare' | 'release') => {
+    mutationFn: (action: 'finish' | 'prepare' | 'release') => call(async api => {
       if (action === 'finish' && outcome) await api.completeAudit(r, outcome, note.trim());
       else if (action === 'prepare') await api.prepareRelease(r);
       else if (action === 'release') await api.authorizeRelease(r);
       else throw new Error('Missing finding');
-    },
+    }),
     onSuccess: async (_, action) => {
       await Promise.all(
         ['payroll-audits', 'notifications', 'personal-payroll', 'payroll-history'].map((name) =>

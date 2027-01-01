@@ -6,7 +6,8 @@ import { previewEdit, type EditMode, type EditDraft } from '@/data/hourEdits';
 import {
   computeHourDay,
   effectiveSpans,
-  minuteKeys,
+  ledgerLabels,
+  matchingColumns,
   suggestedGaps,
   type HourLedger,
   type HourRow,
@@ -59,6 +60,7 @@ export function HourDetail({ row, ledger, name, close, onDone, preferEnd }: Pane
     issue = useIssueAdjustment();
   const { zone, mode, at } = ledger,
     day = row.inputs;
+  const labels=ledgerLabels([day]),minuteKeys=matchingColumns(labels);
   const direct = mode === 'direct';
   const hasEnd = !!row.lastOut;
   const gaps = suggestedGaps(day, at);
@@ -117,6 +119,8 @@ export function HourDetail({ row, ledger, name, close, onDone, preferEnd }: Pane
       <Facts
         rows={[
           [i.t('schedule.col.shift') + ' · ' + zone, shift],
+          ...(day.schedule?.mealStart&&day.schedule.unpaid ? [[l('Planned lunch','Almuerzo previsto','Takdang tanghalian'),
+            rangeText({start:day.schedule.mealStart,end:new Date(Date.parse(day.schedule.mealStart)+day.schedule.unpaid*60000).toISOString()},row.date,zone)] as const] : []),
           [hourName(l, 'worked'), clockMinutes(row.values.worked)],
           [hourName(l, 'adjusted'), signedDuration(row.values.adjusted ?? 0)],
           ...(!day.open && spans.length && spans.length < 9
@@ -229,7 +233,7 @@ export function HourDetail({ row, ledger, name, close, onDone, preferEnd }: Pane
               <Facts
                 rows={minuteKeys
                   .filter((k) => k !== 'adjusted' && row.values[k] !== preview.row.values[k])
-                  .map((k) => [hourName(l, k), clockMinutes(row.values[k]) + ' → ' + clockMinutes(preview.row.values[k])])}
+                  .map((k) => [hourName(l, k,labels), clockMinutes(row.values[k]) + ' → ' + clockMinutes(preview.row.values[k])])}
               />
             </View>
           ) : (
@@ -289,12 +293,12 @@ export function HourDetail({ row, ledger, name, close, onDone, preferEnd }: Pane
         <>
           <Text variant="headline">{i.t('clock.activity')}</Text>
           <Facts
-            rows={day.tags.map((t) => [activityName(l, t.tag) + ' · ' + payLabel(l, t.paid), rangeText(t, row.date, zone)])}
+            rows={day.tags.map((t) => [(t.label??activityName(l, t.tag)) + ' · ' + payLabel(l, t.paid), rangeText(t, row.date, zone)])}
           />
         </>
       )}
       <Text variant="headline">{l('Working hours', 'Horas trabajadas', 'Oras ng trabaho')}</Text>
-      <Facts rows={minuteKeys.map((k) => [hourName(l, k), clockMinutes(row.values[k])])} />
+      <Facts rows={minuteKeys.map((k) => [hourName(l, k,labels), clockMinutes(row.values[k])])} />
     </RecordPanel>
   );
 }

@@ -31,8 +31,9 @@ import {
   type Scope,
   type Sales,
 } from '@/data/organization';
-import { api, errorMessage, keys, useAdmin, useSession } from '@/data/queries';
+import { workspaceCall, errorMessage, keys, useAdmin, useSession } from '@/data/queries';
 import type { DirectoryEntry, SessionInfo } from '@/data/types';
+import { usePreference } from '@/state/preferences';
 import { useTheme } from '@/design/theme';
 import { useResponsive } from '@/hooks/useResponsive';
 import { useI18n } from '@/i18n';
@@ -72,17 +73,20 @@ function Settings({ session }: { session: SessionInfo }) {
   const qc = useQueryClient();
   const [tab, setTab] = useState<Tab>('business');
   const [saved, setSaved] = useState(false);
-  const key = [...keys.all, 'organization-settings', session.organization.id, session.user.id];
+  const viewer = [usePreference('backend'), session.organization.id, session.user.id, session.role] as const;
+  const call = workspaceCall(viewer);
+  const key = [...keys.all, 'organization-settings', ...viewer];
   const config = useQuery({
     queryKey: key,
-    queryFn: () => api.organizationSettings(),
+    queryFn: () => call(client => client.organizationSettings()),
     staleTime: Infinity,
     gcTime: 0,
     retry: false,
   });
   const update = useMutation({
-    mutationFn: ({ version, change }: { version: number; change: OrgChange }) => api.updateOrganization(version, change),
+    mutationFn: ({ version, change }: { version: number; change: OrgChange }) => call(client => client.updateOrganization(version, change)),
     onSuccess: async (data) => {
+      if (!qc.getQueryState(key)) return;
       qc.setQueryData(key, data);
       await qc.invalidateQueries({ queryKey: keys.all, predicate: (q) => q.queryKey[1] !== 'organization-settings' });
       setSaved(true);

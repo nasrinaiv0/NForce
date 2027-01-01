@@ -1,5 +1,5 @@
 import type { WorkSession } from '../attendance/attendance';
-import { zonedParts, type DateKey } from '../time/time';
+import { toDateKey, zonedParts, type DateKey } from '../time/time';
 
 /**
  * Pay-category classification (hours, not money).
@@ -14,10 +14,10 @@ import { zonedParts, type DateKey } from '../time/time';
  * are data: other jurisdictions and CBAs configure their own. Payroll must
  * validate the policy with qualified professionals before production use.
  *
- * Attribution: a shift belongs to the calendar day it STARTED on (in the
- * organization's zone), so an overnight shift is classified with the day type
- * of its start date. Partial minutes are not counted. Overtime shorter than
- * the policy's minimum block is reported as excess time, not OT.
+ * A shift and its overtime threshold stay on the work date. The default
+ * classifies whole minutes by that date. With calendarPremiums, each
+ * interval uses the local date and includes fractional minutes. Time below
+ * the minimum overtime block remains excess time.
  */
 
 export type HolidayKind = 'regular' | 'special';
@@ -117,6 +117,9 @@ export interface ClassifiedDay {
   readonly dayType: DayType;
   readonly holiday?: HolidayKind;
   readonly restDay: boolean;
+  /** Present when a work date contains independently classified intervals. */
+  readonly restDayMinutes?: number;
+  readonly holidayMinutes?: number;
   readonly workedMinutes: number;
   readonly regularMinutes: number;
   readonly overtimeMinutes: number;
@@ -129,6 +132,7 @@ export interface ClassifiedDay {
 export interface PayContext {
   readonly timeZone: string;
   readonly policy: PayPolicy;
+  readonly calendarPremiums?: boolean;
   readonly isRestDay: (date: DateKey) => boolean;
   readonly holidayOn: (date: DateKey) => HolidayKind | undefined;
 }
@@ -175,11 +179,8 @@ function isNightMinute(localMinute: number, policy: PayPolicy): boolean {
   return s <= e ? localMinute >= s && localMinute < e : localMinute >= s || localMinute < e;
 }
 
-/** UTC offset (minutes) of `ms` in `timeZone`. */
-function offsetMinutes(ms: number, timeZone: string): number {
-  const p = zonedParts(new Date(ms), timeZone);
-  return Math.round((Date.UTC(p.year, p.month - 1, p.day, p.hour, p.minute) - Math.floor(ms / MINUTE) * MINUTE) / MINUTE);
-}
+/** Minutes from a wall-clock minute to the next occurrence of a boundary. */
+const until = (minute: number, boundary: number) => (boundary - minute + 1440) % 1440 || 1440;
 
 /**
  * Classify closed sessions into pay lines per work date. Open sessions are
@@ -198,51 +199,67 @@ export function classifySessions(sessions: readonly WorkSession[], ctx: PayConte
     const restDay = ctx.isRestDay(date);
     const holiday = ctx.holidayOn(date);
     const dayType = dayTypeOf(restDay, holiday);
-    const counts = new Map<string, { overtime: boolean; night: boolean; minutes: number }>();
-    let worked = 0;
-
+    const byCalendar = new Map([[date, { restDay, holiday, dayType }]]);
+    const counts = new Map<string, { type: DayType; overtime: boolean; night: boolean; duration: number }>();
+    let worked = 0, nightWorked = 0, restWorked = 0, holidayWorked = 0;
+    const regular = ctx.policy.regularDailyMinutes * MINUTE;
     const intervals = (byDate.get(date) ?? [])
       .flatMap(workedIntervals)
       .sort((a, b) => a[0] - b[0]);
     for (const [start, end] of intervals) {
-      const minutes = Math.floor((end - start) / MINUTE);
-      let offset = offsetMinutes(start, ctx.timeZone);
-      for (let i = 0; i < minutes; i++) {
-        const ms = start + i * MINUTE;
-        const utcMinute = Math.floor(ms / MINUTE);
-        // Offsets only change on :00/:30 boundaries; re-sample there.
-        if (i > 0 && utcMinute % 30 === 0) offset = offsetMinutes(ms, ctx.timeZone);
-        const local = (((utcMinute + offset) % 1440) + 1440) % 1440;
-        const overtime = worked >= ctx.policy.regularDailyMinutes;
+      let ms = ctx.calendarPremiums ? start : Math.floor(start / MINUTE) * MINUTE;
+      const limit = ctx.calendarPremiums ? end : ms + Math.floor((end - start) / MINUTE) * MINUTE;
+      while (ms < limit) {
+        const p = zonedParts(new Date(ms), ctx.timeZone);
+        const local = p.hour * 60 + p.minute;
+        const current = ctx.calendarPremiums ? toDateKey(p.year, p.month, p.day) : date;
+        let calendar = byCalendar.get(current);
+        if (!calendar) {
+          const rest = ctx.isRestDay(current), kind = ctx.holidayOn(current);
+          calendar = { restDay: rest, holiday: kind, dayType: dayTypeOf(rest, kind) };
+          byCalendar.set(current, calendar);
+        }
+        const overtime = worked >= regular;
         const night = isNightMinute(local, ctx.policy);
-        const key = `${overtime ? 1 : 0}${night ? 1 : 0}`;
+        // Re-sample the zone at half-hour boundaries for daylight saving.
+        // Split exactly at local midnight, the night window and daily OT.
+        const utcMinute = Math.floor(ms / MINUTE);
+        const boundary = utcMinute + Math.min(
+          30 - ((utcMinute % 30 + 30) % 30), 1440 - local,
+          until(local, ctx.policy.nightStartMinute), until(local, ctx.policy.nightEndMinute),
+        );
+        const duration = Math.min(limit - ms, boundary * MINUTE - ms, overtime ? Infinity : regular - worked);
+        const type = calendar.dayType;
+        const key = type + (overtime ? '1' : '0') + (night ? '1' : '0');
         const bucket = counts.get(key);
-        if (bucket === undefined) counts.set(key, { overtime, night, minutes: 1 });
-        else bucket.minutes++;
-        worked++;
+        if (!bucket) counts.set(key, { type, overtime, night, duration });
+        else bucket.duration += duration;
+        if (calendar.restDay) restWorked += duration;
+        if (calendar.holiday) holidayWorked += duration;
+        if (night) nightWorked += duration;
+        worked += duration;
+        ms += duration;
       }
     }
 
-    const otTotal = (counts.get('10')?.minutes ?? 0) + (counts.get('11')?.minutes ?? 0);
-    const excessMinutes = otTotal > 0 && otTotal < ctx.policy.minimumOvertimeMinutes ? otTotal : 0;
-    if (excessMinutes > 0) {
-      counts.delete('10');
-      counts.delete('11');
-    }
-    const lines = ['00', '01', '10', '11'].flatMap((k) => {
-      const b = counts.get(k);
-      return b === undefined ? [] : [payLineFor(ctx.policy, dayType, b.overtime, b.night, b.minutes)];
-    });
+    const otTotal = Math.max(0, worked - regular) / MINUTE;
+    const excessMinutes = otTotal < ctx.policy.minimumOvertimeMinutes ? otTotal : 0;
+    const lines = [...counts.values()]
+      .filter(b => !b.overtime || !excessMinutes)
+      .sort((a, b) => DAY_TYPES.indexOf(a.type) - DAY_TYPES.indexOf(b.type) ||
+        Number(a.overtime) - Number(b.overtime) || Number(a.night) - Number(b.night))
+      .map(b => payLineFor(ctx.policy, b.type, b.overtime, b.night, b.duration / MINUTE));
     const sum = (f: (l: PayLine) => boolean) => lines.filter(f).reduce((n, l) => n + l.minutes, 0);
     return {
       date,
       dayType,
       ...(holiday !== undefined ? { holiday } : {}),
       restDay,
-      workedMinutes: worked,
+      ...(ctx.calendarPremiums ? { restDayMinutes: restWorked / MINUTE, holidayMinutes: holidayWorked / MINUTE } : {}),
+      workedMinutes: worked / MINUTE,
       regularMinutes: sum((l) => !l.overtime),
       overtimeMinutes: sum((l) => l.overtime),
-      nightMinutes: sum((l) => l.night),
+      nightMinutes: ctx.calendarPremiums ? nightWorked / MINUTE : sum((l) => l.night),
       excessMinutes,
       lines,
     };

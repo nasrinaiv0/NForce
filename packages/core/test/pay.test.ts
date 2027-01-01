@@ -131,6 +131,31 @@ describe('classifySessions', () => {
     expect(day?.nightMinutes).toBe(7 * 60); // 00:00–06:00 local spans 7 real hours
   });
 
+  it('attributes calendar premiums after midnight without resetting daily OT', () => {
+    // Sun 20:00 → Mon 05:00. Four hours on a rest day, five on a regular holiday.
+    const [day] = classifySessions([session('2026-11-29', [20, 0], [5, 0, 1])], { ...ctx(), calendarPremiums: true });
+    expect(day).toMatchObject({
+      date: '2026-11-29', restDay: true, workedMinutes: 540, restDayMinutes: 240,
+      holidayMinutes: 300, overtimeMinutes: 60, nightMinutes: 420,
+    });
+    expect(day?.lines.map(l => [l.code, l.minutes])).toEqual([
+      ['RD', 120], ['RD_ND', 120], ['RH_ND', 240], ['RH_OT_ND', 60],
+    ]);
+  });
+
+  it('keeps real seconds across a night boundary and the overtime threshold', () => {
+    const shift = { ...session('2026-11-20', [13, 30], [22, 0]), clockIn: '2026-11-20T05:30:30Z', clockOut: '2026-11-20T14:00:30Z' };
+    const [day] = classifySessions([shift], { ...ctx(), calendarPremiums: true });
+    expect(day).toMatchObject({ workedMinutes: 510, overtimeMinutes: 30, nightMinutes: 0.5 });
+    expect(day?.lines.map(l => [l.code, l.minutes])).toEqual([['REG', 480], ['REG_OT', 29.5], ['REG_OT_ND', 0.5]]);
+  });
+
+  it('reports actual ND and holiday minutes when the excess misses the OT minimum', () => {
+    const [day] = classifySessions([session('2026-11-29', [16, 0], [0, 12, 1])], { ...ctx(), calendarPremiums: true });
+    expect(day).toMatchObject({ workedMinutes: 492, excessMinutes: 12, nightMinutes: 132, holidayMinutes: 12, restDayMinutes: 480 });
+    expect(day?.lines.map(l => [l.code, l.minutes])).toEqual([['RD', 360], ['RD_ND', 120]]);
+  });
+
   it('summarizes by code and weights by multiplier', () => {
     const days = classifySessions(
       [session('2026-11-16', [9, 0], [20, 30], [[[12, 0], [13, 0]]]), session('2026-11-21', [9, 0], [20, 0], [[[12, 0], [13, 0]]])],

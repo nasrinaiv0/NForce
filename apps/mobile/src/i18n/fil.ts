@@ -847,7 +847,7 @@ export const fil: Messages = {
   'people.invites.failed': 'Hindi na available ang imbitasyon o nagbago ang access mo. I-refresh at subukang muli.',
   'people.schedule.edit': 'Baguhin ang iskedyul',
   'people.schedule.publish': 'I-publish ang iskedyul',
-  'people.schedule.help': 'Lingguhang shift sa {zone}. Magbabago agad ang iskedyul ng empleyado kapag na-publish.',
+  'people.schedule.help': 'Lingguhang shift sa {zone}. Magsisimula ang pagbabago sa napiling petsa. Hindi maaapektuhan ang nakaraang shift.',
   'people.schedule.start': 'Simula (HH:MM)',
   'people.schedule.end': 'Tapos (HH:MM)',
   'people.schedule.overnight': 'Matatapos sa susunod na araw',

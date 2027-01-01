@@ -357,6 +357,8 @@ describe('time and activity workflows', () => {
     const old = await get();
     const sheet = () => app.timesheet({ userId: worker, periodStart: date });
     const prior = await sheet();
+    const attendance = async () => (await app.attendanceReport({scope:'team'})).people.find((x)=>x.person.id===worker)!.metrics;
+    const beforeReview = await attendance();
     expect(old.values.lunch).toBe(60);
     const after = new Date(Date.parse(old.lastOut!) + 60 * 60000).toISOString();
     const input = {
@@ -371,6 +373,7 @@ describe('time and activity workflows', () => {
     expect(await app.issueAdjustment(input)).toBe(id);
     await expect(app.issueAdjustment({ ...input, ranges: [range('22:00', '23:00')] })).rejects.toThrow();
     expect((await get()).status).toBe('pending');
+    expect(await attendance()).toEqual(beforeReview);
     expect((await get()).values.worked).toBe(old.values.worked);
     as('manager');
     expect((await app.adjustments()).find((c) => c.id === id)?.ranges).toEqual(input.ranges);
@@ -378,6 +381,7 @@ describe('time and activity workflows', () => {
     const updated = await get();
     expect(updated.values.worked).toBe(old.values.worked! + 60);
     expect(updated.values.postOT).toBeGreaterThan(0);
+    expect((await attendance()).workedMinutes).toBe(beforeReview.workedMinutes + 60);
     const changed = await sheet();
     expect(changed.totals.worked).toBe(prior.totals.worked + 60);
     expect(changed.days.find((d) => d.date === date)).toMatchObject({
@@ -448,8 +452,8 @@ describe('time and activity workflows', () => {
       code: 'policy_changed',
     });
     expect((await app.clockActivities()).version).toBe(1);
-    expect((await app.clockActivities()).schedule).toEqual({ date: '2026-11-24', minutes: 540 });
-    expect((await app.attendance()).scheduledTodayMinutes).toBe(540);
+    expect((await app.clockActivities()).schedule).toEqual({ date: '2026-11-24', minutes: 480 });
+    expect((await app.attendance()).scheduledTodayMinutes).toBe(480);
     await app.tagActivity('coaching', 'unpaid-coaching');
     tick(5);
     expect((await app.attendance()).status).toBe('on_break');

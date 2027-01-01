@@ -17,6 +17,7 @@ const sheet: Timesheet = {
   organizationId: ORG,
   userId: ALICE,
   teamId: TEAM_A,
+  managerChain: [BOB],
   periodStart: '2026-11-16',
   periodEnd: '2026-11-22',
   status: 'draft',
@@ -69,10 +70,11 @@ describe('timesheet lifecycle', () => {
 
   it('lets a department manager approve when the sheet carries hierarchy context', () => {
     const submitted = must(transitionTimesheet({ ...sheet, teamId: undefined as never }, 'submit', alice));
-    const { teamId: _noTeam, ...bare } = submitted;
+    const { teamId: _noTeam, managerChain: _noLine, ...bare } = submitted;
     const manager = subject(BOB, ['manager'], { teamIds: [] });
     expect(transitionTimesheet(bare, 'approve', manager)).toMatchObject({ ok: false, error: { code: 'forbidden' } });
-    expect(must(transitionTimesheet({ ...bare, departmentId: DEPT }, 'approve', manager)).status).toBe('approved');
+    expect(transitionTimesheet({ ...bare, departmentId: DEPT }, 'approve', manager)).toMatchObject({ ok:false,error:{code:'forbidden'} });
+    expect(must(transitionTimesheet({ ...bare, departmentId: DEPT, managerChain: [BOB] }, 'approve', manager)).status).toBe('approved');
     const lineManager = subject(BOB, ['supervisor'], { teamIds: [], departmentId: undefined as never });
     expect(must(transitionTimesheet({ ...bare, managerChain: [BOB] }, 'approve', lineManager)).status).toBe('approved');
   });

@@ -1,8 +1,9 @@
-import type { Activity, HourRow, MinuteKey } from '@/data/hourLedger';
+import type { Activity, StandardActivity, ActivityLabels, HourRow, MinuteKey } from '@/data/hourLedger';
 import type { Copy } from './copy';
 
-export function activityName(l: Copy, activity: Activity) {
-  const label: Record<Activity, string> = {
+export function activityName(l: Copy, activity: Activity, labels?:ActivityLabels) {
+  if(labels?.[activity])return labels[activity]!;
+  const label: Record<StandardActivity, string> = {
     work: l('Regular work', 'Trabajo habitual', 'Regular na trabaho'),
     break: l('Break', 'Descanso', 'Pahinga'),
     lunch: l('Lunch', 'Almuerzo', 'Tanghalian'),
@@ -13,9 +14,9 @@ export function activityName(l: Copy, activity: Activity) {
     admin: l('Admin work', 'Administración', 'Administrasyon'),
     system_issue: l('System issue', 'Fallo de sistema', 'Problema sa sistema'),
   };
-  return label[activity];
+  return label[activity as StandardActivity]??l('Custom activity','Actividad personalizada','Sariling aktibidad')+' '+activity.slice(-2);
 }
-export function hourName(l: Copy, key: MinuteKey) {
+export function hourName(l: Copy, key: MinuteKey,labels?:ActivityLabels) {
   const names: Record<Exclude<MinuteKey, Activity>, string> = {
     schedule: l('Schedule hours', 'Horas previstas', 'Oras sa iskedyul'),
     worked: l('Worked hours', 'Horas trabajadas', 'Oras ng trabaho'),
@@ -40,7 +41,16 @@ export function hourName(l: Copy, key: MinuteKey) {
     unpaidExcess: l('Excess breaks', 'Exceso de pausas', 'Sobrang pahinga'),
     adjusted: l('Adjustments', 'Ajustes', 'Mga pagbabago'),
   };
-  return key in names ? names[key as keyof typeof names] : activityName(l, key as Activity);
+  if (key in names) return names[key as keyof typeof names];
+  const tag = key as Activity;
+  const label = activityName(l, tag, labels);
+  // A renamed tag may share a translated metric or a different historical
+  // tag's name across a combined report. Keep export headings identifiable.
+  const same = (other:string) => other.normalize('NFC').toLowerCase()===label.normalize('NFC').toLowerCase();
+  if (Object.values(names).some(same) || Object.entries(labels??{}).some(([id,name])=>id!==key&&same(name))) {
+    return label + ' (' + activityName(l,tag) + ')';
+  }
+  return label;
 }
 export const hourStatus = (l: Copy, key: HourRow['status']) =>
   ({

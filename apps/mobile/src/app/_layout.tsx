@@ -29,7 +29,9 @@ export default function RootLayout() {
     let last = '';
     const check = () => {
       const s = backendStore.get();
-      const key = `${preferencesStore.get().backend}|${s.userId ?? ''}|${activeWorkspace(s)?.organizationId ?? ''}`;
+      const workspace = activeWorkspace(s);
+      const key = JSON.stringify([preferencesStore.get().backend, s.auth, s.userId, !!s.recovery,
+        workspace?.organizationId, workspace?.membershipId, workspace?.role]);
       if (key !== last) {
         last = key;
         void resetSession();

@@ -2,7 +2,7 @@ import type { DateKey } from '@nforce/core';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 
 import { usePreference } from '@/state/preferences';
-import { api, keys, useApprovals, useSession } from './queries';
+import { keys, useApprovals, useSession, workspaceCall } from './queries';
 import type { AdjustmentInput } from './workforce';
 
 /** Ensure a late response can never be rendered under a different profile. */
@@ -13,10 +13,11 @@ export function useViewerKey() {
 }
 
 export function useWorkforceWeek(start: DateKey) {
-  const viewer = useViewerKey();
+  const viewer = useViewerKey(),
+    call = workspaceCall(viewer);
   return useQuery({
     queryKey: [...keys.all, 'weekly-time', ...viewer, start],
-    queryFn: () => api.workforceWeek(start),
+    queryFn: () => call((api) => api.workforceWeek(start)),
     enabled: !!viewer[2],
     gcTime: 0,
     refetchInterval: 30000,
@@ -26,10 +27,11 @@ export function useWorkforceWeek(start: DateKey) {
 }
 
 export function useAdjustments(enabled = true) {
-  const viewer = useViewerKey();
+  const viewer = useViewerKey(),
+    call = workspaceCall(viewer);
   return useQuery({
     queryKey: [...keys.all, 'time-adjustments', ...viewer],
-    queryFn: () => api.adjustments(),
+    queryFn: () => call((api) => api.adjustments()),
     enabled: enabled && !!viewer[2],
     gcTime: 0,
     refetchInterval: 30000,
@@ -55,6 +57,8 @@ function useRefreshTime() {
       [
         'weekly-time',
         'time-adjustments',
+        'profile',
+        'my-team',
         'working-hours',
         'payroll-audits',
         'timesheet',
@@ -71,15 +75,24 @@ function useRefreshTime() {
 }
 
 export function useIssueAdjustment() {
-  const refresh = useRefreshTime();
-  return useMutation({ mutationFn: (input: AdjustmentInput) => api.issueAdjustment(input), onSettled: refresh });
+  const refresh = useRefreshTime(),
+    call = workspaceCall(useViewerKey());
+  return useMutation({
+    networkMode: 'always',
+    gcTime: 0,
+    mutationFn: (input: AdjustmentInput) => call((api) => api.issueAdjustment(input)),
+    onSettled: refresh,
+  });
 }
 
 export function useAdjustmentDecision() {
-  const refresh = useRefreshTime();
+  const refresh = useRefreshTime(),
+    call = workspaceCall(useViewerKey());
   return useMutation({
+    networkMode: 'always',
+    gcTime: 0,
     mutationFn: ({ id, decision, reason }: { id: string; decision: 'approve' | 'return'; reason?: string }) =>
-      api.decideAdjustment(id, decision, reason),
+      call((api) => api.decideAdjustment(id, decision, reason)),
     onSettled: refresh,
   });
 }

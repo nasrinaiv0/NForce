@@ -4,6 +4,7 @@ import { useQuery } from '@tanstack/react-query';
 import { useState } from 'react';
 import { View } from 'react-native';
 
+import { PayrollCorrections } from './PayrollCorrections';
 import { PostingReview } from './PostingReview';
 import { WeekReviewPanel } from './WeekReviewPanel';
 import { PayrollDisputeDashboard } from '@/components/PayrollDisputeDashboard';
@@ -84,6 +85,8 @@ export function AccountingReview({ scope, requestedUser, requestedPeriod }: {
       {scope === 'organization' && enabled && user && organization && workspace?.role==='payroll' &&
         <PaymentChecks period={period} userId={user} organizationId={organization}/>}
       {scope === 'organization' && <PayrollManagementSummary snapshot={money} />}
+      {scope === 'organization' && enabled && user && organization && workspace?.role==='payroll' &&
+        <PayrollCorrections key={'corrections-'+user+'-'+organization} viewer={{organizationId:organization,actor:user}}/>}
       {scope === 'organization' && <PayrollDisputeDashboard key={user+'-'+organization} />}
       {snapshot === undefined ? (
         <>

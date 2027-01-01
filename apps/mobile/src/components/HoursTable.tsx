@@ -7,6 +7,10 @@ import {
   matchesHourDay,
   reviewMetrics,
   trackedActivities,
+  visibleActivities,
+  ledgerLabels,
+  matchingColumns,
+  customActivities,
   type HourFilters,
   validHourPeriod,
   minuteKeys,
@@ -36,7 +40,7 @@ import { DeskTabs, matches, Notice, WeekPicker } from './Workspace';
 
 const monday = (d: DateKey) => addDays(d, 1 - isoWeekday(d));
 
-function hoursWindow({ from: f, to: t }: TableFilter, week: DateKey) {
+export function hoursWindow({ from: f, to: t }: TableFilter, week: DateKey) {
   const from = f && isDateKey(f) ? f : t && isDateKey(t) ? addDays(t, -6) : week;
   return { from, to: t && isDateKey(t) ? t : addDays(from, 6) };
 }
@@ -58,7 +62,8 @@ export function WorkingHoursBrowser({ session }: { session: SessionInfo }) {
   const custom = !!f || !!t;
   const manager = ['supervisor', 'manager', 'payroll'].includes(session.role);
   const workforce = useHourRoster(manager);
-  const all = workforce.isError ? [] : (workforce.data ?? []);
+  const all = workforce.isError ? [] : (workforce.data?.people ?? []);
+  const names = workforce.isError?undefined:workforce.data?.labels;
   const fields = all.map((w) => ({ name: w.name, manager: w.managers, team: w.team, department: w.department }));
   const filtered = all.filter(
     (w, index) => includesRow(fields[index]!, other) && matches(search, w.name, ...w.managers, w.team, w.department),
@@ -90,7 +95,7 @@ export function WorkingHoursBrowser({ session }: { session: SessionInfo }) {
         },
         kind: {
           label: l('Clock activity', 'Actividad de fichaje', 'Aktibidad sa orasan'),
-          options: trackedActivities.map((id) => ({ id, label: activityName(l, id) })),
+          options: visibleActivities(names).map((id) => ({ id, label: activityName(l, id,names) })),
         },
       }}
       search={search}
@@ -163,7 +168,7 @@ export function WorkingHoursBrowser({ session }: { session: SessionInfo }) {
   );
 }
 
-const dayStates = [
+export const dayStates = [
   'open',
   'pending',
   'review',
@@ -187,7 +192,7 @@ export function HoursTable({ query, name, filter = {} }: { query: HourQuery; nam
   );
 }
 
-const groups = {
+export const groups = {
   all: minuteKeys,
   overtime: [
     'worked',
@@ -206,10 +211,10 @@ const groups = {
     'regularHoliday',
   ],
   gaps: ['schedule', 'worked', 'pto', 'late', 'undertime', 'deductible', 'absence', 'unpaidExcess', 'adjusted'],
-  tags: ['worked', 'break', 'lunch', 'special_project', 'coaching', 'meeting', 'training', 'admin', 'system_issue'],
+  tags: ['worked', 'break', 'lunch', 'special_project', 'coaching', 'meeting', 'training', 'admin', 'system_issue',...customActivities],
 } as const satisfies Record<string, readonly MinuteKey[]>;
-type Group = keyof typeof groups;
-const widths: Partial<Record<MinuteKey, number>> = {
+export type Group = keyof typeof groups;
+export const widths: Partial<Record<MinuteKey, number>> = {
   deductible: 133,
   regularHoliday: 112,
   postOT: 104,
@@ -226,11 +231,12 @@ function Sheet({ ledger, name, filter }: { ledger: HourLedger; name: string; fil
     { colors } = useTheme();
   const { width } = useResponsive();
   const all = useMemo(() => computeLedger(ledger), [ledger]);
+  const labels=ledgerLabels(ledger.days);
   const rows = all.filter((row) => matchesHourDay(row, filter));
   const state = dayStates.find((k) => k === filter.status);
   const metric = reviewMetrics.find((k) => k === filter.metric);
   const activity = trackedActivities.find((k) => k === filter.activity);
-  const shown = [state && hourStatus(l, state), metric && hourName(l, metric), activity && activityName(l, activity)]
+  const shown = [state && hourStatus(l, state), metric && hourName(l, metric), activity && activityName(l, activity,labels)]
     .filter(Boolean)
     .join(' · ');
   const [group, select] = useState<Group>('all');
@@ -288,11 +294,11 @@ function Sheet({ ledger, name, filter }: { ledger: HourLedger; name: string; fil
         </Text>
       ),
     },
-    ...groups[group].map(
+    ...matchingColumns(labels,groups[group]).map(
       (k): GridColumn<HourRow> => ({
         key: k,
-        title: hourName(l, k),
-        width: widths[k] ?? (hourName(l, k).length > 9 ? 105 : 87),
+        title: hourName(l, k,labels),
+        width: Math.max(widths[k] ?? 87, Math.min(202, hourName(l,k,labels).length*6+32)),
         align: 'right',
         render: (r) => cell(r.values[k], k),
         footer: cell(totalMinutes(rows, k), k, true),

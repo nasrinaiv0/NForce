@@ -1,6 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { type Activity, type HourQuery, type HoursRule } from './hourLedger';
-import { api, keys, currentApi } from './queries';
+import { type Activity, type HourQuery, type WorkThresholds, type HoursRule } from './hourLedger';
+import { api, keys, workspaceCall } from './queries';
 import { useViewerKey } from './workforceQueries';
 import { ApiError } from './types';
 
@@ -12,7 +12,7 @@ export function useHourRoster(enabled: boolean) {
       const result = await api.hourRoster();
       if (result.viewerId !== viewer[2] || result.organizationId !== viewer[1])
         throw new ApiError('forbidden', 'Workspace changed.');
-      return result.people;
+      return result;
     },
     enabled: enabled && !!viewer[2],
     retry: false,
@@ -57,6 +57,7 @@ export function useActivityHistory(active: boolean) {
   });
 }
 export function useActivity() {
+  const call = workspaceCall(useViewerKey());
   const client = useQueryClient();
   return useMutation({
     networkMode: 'always',
@@ -73,8 +74,7 @@ export function useActivity() {
       clockInId: string;
       policyVersion: number;
     }) => {
-      const backend = currentApi();
-      await backend.tagActivity(tag, key, clockInId, policyVersion);
+      await call((backend) => backend.tagActivity(tag, key, clockInId, policyVersion));
     },
     onSettled: () =>
       Promise.all(
@@ -87,27 +87,42 @@ export function useActivity() {
 export function useHoursPolicy() {
   const viewer = useViewerKey();
   const qc = useQueryClient();
+  const call = workspaceCall(viewer);
   const key = [...keys.all, 'hours-policy', ...viewer];
   const query = useQuery({
     queryKey: key,
-    queryFn: () => api.hoursSettings(),
+    queryFn: () => call((backend) => backend.hoursSettings()),
     enabled: !!viewer[2],
     retry: false,
     gcTime: 0,
     staleTime: 0,
   });
   const save = useMutation({
-    mutationFn: ({ version, rule }: { version: number; rule: HoursRule }) => api.saveHoursSettings(version, rule),
+    networkMode: 'always',
+    mutationFn: (draft: { version: number; rule: HoursRule } | { version: number; thresholds: WorkThresholds }) =>
+      call((backend) =>
+        'rule' in draft
+          ? backend.saveHoursSettings(draft.version, draft.rule)
+          : backend.saveWorkThresholds(draft.version, draft.thresholds),
+      ),
     onSuccess: (next) => {
+      if (!qc.getQueryState(key)) return;
       qc.setQueryData(key, next);
       return Promise.all(
-        ['clock-activities', 'working-hours', 'attendance', 'shifts', 'my-team', 'rosterPlanner', 'roster'].map((k) =>
-          qc.invalidateQueries({ queryKey: [...keys.all, k] }),
-        ),
+        [
+          'clock-activities',
+          'working-hours',
+          'working-hours-people',
+          'attendance',
+          'shifts',
+          'my-team',
+          'rosterPlanner',
+          'roster',
+        ].map((k) => qc.invalidateQueries({ queryKey: [...keys.all, k] })),
       );
     },
     retry: false,
     gcTime: 0,
   });
-  return { query, save };
+  return { query, save, workspace: JSON.stringify(viewer) };
 }

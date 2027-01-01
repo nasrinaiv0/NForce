@@ -9,7 +9,13 @@ The [public demo](https://nforce.nasrinai.com/) uses fictional records. In **Mor
 3. **Access rules** lets an owner select employees, roles, departments or the entire organization. Search for a name, manager, role or department. Select a row and review the controls beside it. Turning on a switch restricts that action. Save each edit before changing rows or tabs. Check changes in **More → Administration → Audit**.
 4. **Extra access to all sales deals** is an individual setting. View opens all accounts and deals in the organization. Edit also permits changing them unless a restriction applies. None removes the additional grant. Existing role access continues. Use the grant only if that person should see the whole pipeline, including amounts. It cannot be applied in bulk or grant HR, admin or payroll access.
 
+5. **Custom roles** lets the Owner combine multiple access profiles for a person. Select employees to add or remove one profile across the selection. Open an employee to replace that person's selection. Review the effective limits before saving. A profile can restrict employee actions, scheduling, work, sales and exports. Its optional sales access is separate from access to time and pay. If profiles disagree, any applicable restriction wins. Removing a profile leaves restrictions from other sources intact.
+6. **Clock activities** controls paid status, visibility and labels, including up to 24 custom tags. Use **Overtime and night hours** for future working-hours reviews. The [hours guide](../release/organization-hours.md) explains historical tags, paid lunches and overnight schedules.
+7. **Notifications → Delivery settings** is outside Organization. Approved channels and organization policy limit the options employees can enable. Email and push start disabled.
+
 Roles provide the starting permissions. Direct, departmental, role and organization restrictions combine. Restoring one control leaves the other restrictions in place. Moving an employee between departments changes the matching department rules. Individual limits follow the employee. The hosted database clears individual settings when a membership leaves active status. An active session may need a refresh before a changed control appears. The server checks writes independently.
+
+Only a current reporting relationship gives a Supervisor or Manager operational access to a report. This includes indirect reports across department boundaries. A Supervisor proposes changes and a Manager in that chain can approve or issue them directly. Sharing a department, changing a job title or naming a custom role does not add approval rights. Recheck pending assignments, team reports, downloads and audit access after a transfer.
 
 ## Department guide
 

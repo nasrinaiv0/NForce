@@ -25,6 +25,8 @@ export interface ToolsConfig {
   source?: (shown: readonly string[]) => ExportTable;
   count?: number;
   noExport?: boolean;
+  /** Reconfirm that every employee in a multi-person report is still in scope. */
+  recheck?: () => Promise<void>;
 }
 type Column = { key: string; title: string };
 const ignored = /^(?:actions?|select|manage|toggle|button|check|open|decisionButtons)$/i;
@@ -96,6 +98,8 @@ export function TableTools<C extends Column>({
       const fresh = await api.session();
       if (currentApi() !== api || fresh.user.id !== viewer || fresh.organization.id !== org || fresh.role !== session?.role)
         throw new Error('Session changed.');
+      await tools.recheck?.();
+      if (currentApi() !== api || !ref.current) throw new Error('Session changed.');
       await api.authorizeExport(tools.area, format, data.rows.length);
       const { downloadTable } = await import('@/data/tableDownload');
       await downloadTable(data, format, backend === 'demo', () => currentApi() === api && !!ref.current);

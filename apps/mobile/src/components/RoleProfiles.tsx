@@ -4,6 +4,7 @@ import { api, errorMessage } from '@/data/queries';
 import { useRevision } from '@/data/resource';
 import type { DirectoryEntry, SessionInfo } from '@/data/types';
 import {
+  combineProfiles, salesAccess, selectionLimit,
   profileControls,
   profileFor,
   roleChangeSchema,
@@ -57,7 +58,9 @@ export function RoleProfiles({ session, members }: { session: SessionInfo; membe
   );
   const [focus, open] = useState<Focus>();
   const [search, filter] = useState('');
-  const canEdit = session.capabilities.approveAnything;
+  const canEdit = session.role==='owner';
+  const [perEmployee,toggle]=useState(false);
+  const [editing,pickEmployee]=useState<{person:DirectoryEntry;catalog:RoleCatalog}>();
   const state = query.data;
   if (query.isError) return <ErrorState onRetry={refresh} />;
   if (!state) return <LoadingBlock />;
@@ -71,14 +74,22 @@ export function RoleProfiles({ session, members }: { session: SessionInfo; membe
   const save = (value: ProfileChange) => {
     if (focus) change.mutate({ version: focus.state.version, change: value }, { onSuccess: () => open(undefined) });
   };
-  const count = (id: string) => state.assignments.filter((a) => a.id === id).length;
+  const links=new Map<string,Set<string>>();
+  for(const {id,userId} of state.assignments){
+    if(!links.has(id))links.set(id,new Set());
+    links.get(id)!.add(userId);
+  }
+  const count=(id:string)=>links.get(id)?.size??0;
   const create = l('New role', 'Nuevo rol', 'Bagong tungkulin');
   const assigned = l('Assignments', 'Asignaciones', 'Mga nakatalaga');
   const roles = state.profiles.filter((p) =>
-    matches(search, p.name, ...members.filter((m) => profileFor(state, m.person.id)?.id === p.id).map((m) => m.person.name)),
+    matches(search, p.name, ...members.filter((m) => links.get(p.id)?.has(m.person.id)).map((m) => m.person.name)),
   );
   return (
     <>
+      <DeskTabs value={perEmployee?'employees':'roles'} onChange={id=>{toggle(id==='employees');filter('');change.reset()}} options={[
+        {id:'roles',label:l('By role','Por rol','Ayon sa tungkulin')},
+        {id:'employees',label:l('By employee','Por empleado','Ayon sa empleyado')}]}/>
       <View style={s.bar}>
         <View style={{ flex: 1, minWidth: 190 }}>
           <DeskSearch
@@ -87,17 +98,26 @@ export function RoleProfiles({ session, members }: { session: SessionInfo; membe
             placeholder={l('Search role or employee', 'Buscar rol o empleado', 'Hanapin ang tungkulin o empleyado')}
           />
         </View>
-        {canEdit && <Button title={create} icon="add" size="small" onPress={() => show()} />}
+        {canEdit && !perEmployee && <Button title={create} icon="add" size="small" onPress={() => show()} />}
       </View>
       <Text variant="footnote" color="textSecondary">
         {l(
-          'Custom roles add sales access or restrict existing permissions. Each employee can have one custom role alongside their reporting role.',
-          'Los roles personalizados añaden acceso a ventas o restringen permisos. Cada persona puede tener un rol adicional a su rol jerárquico.',
-          'Isang karagdagang tungkulin bawat empleyado ang maaaring magbigay ng access sa benta o maglimita ng pahintulot.',
+          'Combine roles to add sales access or restrict actions. Any restriction takes precedence. Reporting and payroll authority stay separate.',
+          'Combine roles de ventas y restricciones. Las restricciones prevalecen. La jerarquía y nómina no cambian.',
+          'Pagsamahin ang mga tungkulin para sa benta at limitasyon. Masusunod ang mga limitasyon. Hindi magbabago ang namumuno o payroll.',
         )}
       </Text>
       {change.isSuccess && <Notice>{c.saved}</Notice>}
-      <GridTable
+      {perEmployee?<GridTable rows={members.filter(m=>m.role!=='owner'&&matches(search,m.person.name,m.manager?.name,m.department,
+         i.t(`role.${m.role}`),...state.profiles.filter(p=>links.get(p.id)?.has(m.person.id)).map(p=>p.name)))}
+         rowKey={m=>m.person.id} rowLabel={m=>m.person.name}
+         onRowPress={person=>{change.reset();pickEmployee({person,catalog:state})}}
+         emptyLabel={i.t('list.noMatches')}
+         columns={[
+           {key:'person',title:l('Employee','Empleado','Empleyado'),width:215,render:m=><PersonCell name={m.person.name}/>},
+           {key:'base',title:l('Reporting role','Rol jerárquico','Tungkulin'),width:154,render:m=><Text>{i.t(`role.${m.role}`)}</Text>},
+           {key:'profiles',title:l('Custom roles','Roles personalizados','Mga tungkulin'),width:350,render:m=><Text>{state.profiles.filter(p=>links.get(p.id)?.has(m.person.id)).map(p=>p.name).join(' · ')||'—'}</Text>},
+         ]}/>:<GridTable
         rows={roles}
         rowKey={(p) => p.id}
         onRowPress={(p) => show(p)}
@@ -131,7 +151,12 @@ export function RoleProfiles({ session, members }: { session: SessionInfo; membe
             ),
           },
         ]}
-      />
+      />}
+      {editing&&<RecordPanel title={editing.person.person.name} busy={change.isPending} close={()=>pickEmployee(undefined)}>
+        <EmployeeProfiles state={editing.catalog} userId={editing.person.person.id} editable={canEdit} busy={change.isPending}
+          save={value=>change.mutate({version:editing.catalog.version,change:value},{onSuccess:()=>pickEmployee(undefined)})}/>
+        {change.isError&&<Notice error>{errorMessage(change.error,i.t('common.errorBody'))}</Notice>}
+      </RecordPanel>}
       {focus && (
         <RecordPanel title={focus.profile?.name ?? create} close={close} busy={change.isPending}>
           {focus.profile && (
@@ -284,7 +309,7 @@ function Assignments({
   const options = members.filter(
     (m) =>
       m.role !== 'owner' &&
-      (profileFor(state, m.person.id)?.id === profile.id) === remove &&
+      state.assignments.some(a=>a.userId===m.person.id&&a.id===profile.id) === remove &&
       matches(search, m.person.name, m.manager?.name, m.department, m.teamName, i.t(`role.${m.role}`)),
   );
   return (
@@ -314,15 +339,15 @@ function Assignments({
           }
           disabled={!picked.length}
           loading={busy}
-          onPress={() => save({ kind: 'assign', id: remove ? null : profile.id, users: picked })}
+          onPress={() => save({ kind: remove?'remove':'add', id: profile.id, users: picked })}
         />
       )}
       {!remove && (
         <Text variant="footnote" color="textSecondary">
           {l(
-            'This replaces the selected employees’ current custom role.',
-            'Reemplaza el rol personalizado de las personas seleccionadas.',
-            'Papalitan nito ang pasadyang tungkulin ng pinili.',
+            'This adds the role and keeps other assignments.',
+            'Se añade el rol y se conservan las otras asignaciones.',
+            'Idaragdag ito at mananatili ang ibang tungkulin.',
           )}
         </Text>
       )}
@@ -348,3 +373,24 @@ function Assignments({
   );
 }
 const s = StyleSheet.create({ bar: { flexDirection: 'row', flexWrap: 'wrap', gap: 12, alignItems: 'center' } });
+
+function EmployeeProfiles({state,userId,busy,save,editable}:Edit&{state:RoleCatalog;userId:string}){
+ const l=useCopy(),i=useI18n(),c=orgLabels[i.locale];
+ const initial=state.assignments.filter(a=>a.userId===userId).map(a=>a.id);
+ const [ids,change]=useState(initial),[search,setSearch]=useState('');
+ const roles=state.profiles.filter(p=>ids.includes(p.id));
+ const combined=combineProfiles(roles);
+ const sales=salesAccess(combined);
+ const dirty=ids.length!==initial.length||initial.some(x=>!ids.includes(x));
+ return <>
+   <Text variant="headline">{l('Combined role settings','Combinación de roles','Pinagsamang mga tungkulin')} · {ids.length}</Text>
+   <Text variant="footnote">{l('Sales access from roles','Ventas por rol','Benta ayon sa tungkulin')} · {sales==='view'?c.view:sales==='edit'?c.editSales:c.none}</Text>
+   <Text variant="subhead">{l('Restricted by these roles','Restricciones de estos roles','Nililimitahan ng mga tungkulin')} · {combined?.blocked.map(key=>names(l)[key]).join(', ')||'—'}</Text>
+   <Text color="textSecondary" variant="footnote">{l('Organization, department and personal restrictions also apply.','También se aplican las restricciones de empresa, departamento y persona.','Nalalapat pa rin ang mga limitasyon ng organisasyon, departamento at tao.')}</Text>
+   <DeskSearch value={search} onChange={setSearch} placeholder={c.search}/>
+   {state.profiles.filter(p=>matches(search,p.name)).map(p=><CheckLine key={p.id} label={p.name}
+     checked={ids.includes(p.id)} disabled={!editable||busy||(!ids.includes(p.id)&&ids.length>=selectionLimit)}
+     onPress={()=>change(toggleItem(ids,p.id))} meta={p.blocked.map(k=>names(l)[k]).join(', ')||'—'}/>)}
+   {editable&&<Button disabled={!dirty} loading={busy} title={l('Save roles','Guardar roles','I-save ang mga tungkulin')} onPress={()=>save({kind:'set',ids,userId})}/>}
+ </>;
+}

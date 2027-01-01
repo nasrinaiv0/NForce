@@ -136,6 +136,13 @@ export function requiredScope(subject: Subject, resource: ResourceContext): Scop
   return 'organization';
 }
 
+// Team and department assignments can outlast a reporting change. Never
+// treat them as evidence of current authority over an employee's time.
+const LINE_ONLY = new Set<Permission>([
+  'attendance.view', 'attendance.correct', 'schedule.view', 'schedule.manage',
+  'timeoff.view', 'timeoff.approve', 'timesheet.view', 'timesheet.approve', 'people.view',
+]);
+
 /**
  * Decide whether `subject` may exercise `permission` on `resource`.
  * Checks run from cheapest/most fundamental to most specific and fail closed.
@@ -155,6 +162,12 @@ export function authorize(
 
   const needed = requiredScope(subject, resource);
   if (scopeRank(granted) < scopeRank(needed)) return { allowed: false, reason: 'out_of_scope' };
+
+  if (
+    resource.subjectUserId !== undefined && needed !== 'self' && LINE_ONLY.has(permission) &&
+    (subject.roles.includes('supervisor') || subject.roles.includes('manager')) &&
+    fromRoles.get(permission) !== 'organization' && !resource.managerChain?.includes(subject.userId)
+  ) return { allowed: false, reason: 'out_of_scope' };
 
   if (resource.sensitive === true && needed !== 'self') {
     const sensitiveScope = all.get('people.view.sensitive');

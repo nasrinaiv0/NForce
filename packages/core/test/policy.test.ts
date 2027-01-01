@@ -65,15 +65,29 @@ describe('authorize', () => {
     expect(authorize(alice, 'timesheet.approve', aliceRecord, now)).toEqual({ allowed: false, reason: 'missing_permission' });
   });
 
-  it('scopes supervisors to their team', () => {
+  it('never substitutes shared team or department for the reporting line on private time records', () => {
+    for(const role of ['supervisor','manager'] as const){
+      const lead = subject(BOB,[role]);
+      for (const action of ['attendance.view','attendance.correct','schedule.view','timeoff.view','timesheet.view','people.view','timeoff.approve','timesheet.approve'] as const){
+        expect(authorize(lead,action,aliceRecord,now).allowed).toBe(false);
+        expect(authorize(lead,action,{...aliceRecord,managerChain:[CARA]},now).allowed).toBe(false);
+        expect(authorize(lead,action,{...aliceRecord,managerChain:[CARA,BOB]},now).allowed).toBe(true);
+      }
+    }
+    const both=subject(BOB,['manager','hr']);
+    expect(authorize(both,'attendance.view',aliceRecord,now).allowed).toBe(true);
+    expect(authorize(both,'timesheet.approve',aliceRecord,now).allowed).toBe(false);
+  });
+
+  it('scopes supervisors to their reporting team', () => {
     const bob = subject(BOB, ['supervisor']);
-    expect(authorize(bob, 'timesheet.approve', aliceRecord, now)).toMatchObject({ allowed: true, via: 'role' });
+    expect(authorize(bob, 'timesheet.approve', {...aliceRecord,managerChain:[BOB]}, now)).toMatchObject({ allowed: true, via: 'role' });
     expect(authorize(bob, 'timesheet.approve', caraRecord, now)).toEqual({ allowed: false, reason: 'out_of_scope' });
   });
 
-  it('scopes managers to their department', () => {
+  it('scopes managers to their reporting line', () => {
     const mgr = subject(BOB, ['manager'], { teamIds: [] });
-    expect(authorize(mgr, 'timeoff.approve', caraRecord, now).allowed).toBe(true);
+    expect(authorize(mgr, 'timeoff.approve', {...caraRecord,managerChain:[BOB]}, now).allowed).toBe(true);
     expect(authorize(mgr, 'timeoff.approve', { organizationId: ORG, subjectUserId: CARA }, now)).toEqual({
       allowed: false,
       reason: 'out_of_scope',
@@ -88,7 +102,7 @@ describe('authorize', () => {
 
   it('protects sensitive records unless explicitly granted', () => {
     const bob = subject(BOB, ['supervisor']);
-    expect(authorize(bob, 'people.view', { ...aliceRecord, sensitive: true }, now)).toEqual({
+    expect(authorize(bob, 'people.view', { ...aliceRecord, managerChain:[BOB], sensitive: true }, now)).toEqual({
       allowed: false,
       reason: 'sensitive_data',
     });
@@ -105,7 +119,7 @@ describe('authorize', () => {
     expect(authorize(payroll, 'timesheet.view', locked, now).allowed).toBe(true);
     expect(authorize(payroll, 'timesheet.adjust', locked, now).allowed).toBe(true);
     const sup = subject(BOB, ['supervisor'], { teamIds: [TEAM_B] });
-    expect(authorize(sup, 'timesheet.approve', locked, now)).toEqual({ allowed: false, reason: 'record_locked' });
+    expect(authorize(sup, 'timesheet.approve', {...locked,managerChain:[BOB]}, now)).toEqual({ allowed: false, reason: 'record_locked' });
   });
 
   it('honours delegations only inside their time window', () => {

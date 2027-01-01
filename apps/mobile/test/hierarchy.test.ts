@@ -113,7 +113,11 @@ describe('pending requests follow organization changes', () => {
     as('manager');
     const inbox = await api.approvals();
     expect(inbox.find((a) => a.id === mine.id)?.canDecide).toBe(true);
-    expect(inbox.find((a) => a.id === hers.id)?.status).toBe('cancelled');
+    // The former manager's approval step is historical. HR can still verify
+    // the cancellation without exposing a departed employee to that manager.
+    expect(inbox.some((a) => a.id === hers.id)).toBe(false);
+    as('hr');
+    expect((await api.approvals()).find((a) => a.id === hers.id)?.status).toBe('cancelled');
     await rejects(api.decide(hers.id, 'approve'), 'closed');
   });
 
@@ -158,4 +162,29 @@ describe('top of the organization', () => {
     expect(req.steps.map((s) => `${s.level}:${s.approver.name}`)).toEqual(['manager:Rafael Mendoza']);
     await rejects(api.decide(req.id, 'approve'), 'self_approval');
   });
+});
+
+it('does not apply a delayed demo edit to the next persona', async () => {
+  const title = 'Task from the previous profile';
+  const editing = api.createTask({ title, priority: 'normal' });
+  as('manager');
+  await rejects(editing, 'forbidden');
+  expect((await api.tasks()).some(task => task.title === title)).toBe(false);
+  as('owner');
+  expect((await api.tasks()).some(task => task.title === title)).toBe(false);
+});
+
+it('cancels a pending demo action even when returning to the same profile', async () => {
+  let generation = 1;
+  const client = createMockApi({
+    getPersona: () => persona,
+    sessionGeneration: () => generation,
+    now: () => NOW,
+    latencyMs: 0,
+  });
+  const title = 'Delayed across sign-out';
+  const editing = client.createTask({ title, priority: 'normal' });
+  generation++;
+  await rejects(editing, 'forbidden');
+  expect((await client.tasks()).some(task => task.title === title)).toBe(false);
 });

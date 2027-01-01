@@ -48,6 +48,10 @@ select m.id, r.id from (values
   ('40000000-0000-0000-0000-00000000000e'::uuid, 'org_admin')
 ) as m (id, role_key) join public.roles r on r.organization_id is null and r.key = m.role_key;
 
+-- A shared team no longer conveys private time visibility by itself.
+update public.memberships set reports_to='40000000-0000-0000-0000-00000000000b'
+ where id='40000000-0000-0000-0000-00000000000a';
+
 -- ---------------------------------------------------------------- integrity
 do $$ begin
   begin

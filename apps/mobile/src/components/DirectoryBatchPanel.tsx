@@ -2,7 +2,7 @@ import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { useState } from 'react';
 import { Platform, View } from 'react-native';
 import { batchSchema, csvHeaders, previewImport, type DirectoryBatch, type RowIssue } from '@/data/directoryBatch';
-import { api, keys, errorMessage, useEmployeeUnits } from '@/data/queries';
+import { workspaceCall, keys, errorMessage, useEmployeeUnits } from '@/data/queries';
 import type { DirectoryEntry, EmployeeUnits, SessionInfo } from '@/data/types';
 import { useI18n } from '@/i18n';
 import { useCopy, type Copy } from '@/i18n/copy';
@@ -46,8 +46,9 @@ export function DirectoryBatchPanel({ session, version, staff, users, close, don
     qc = useQueryClient();
   const units = useEmployeeUnits(true),
     [review, setReview] = useState<DirectoryBatch>();
+  const call = workspaceCall([usePreference('backend'), session.organization.id, session.user.id, session.role]);
   const save = useMutation({
-    mutationFn: async (batch: DirectoryBatch) => api.directoryBatch(version, batch),
+    mutationFn: (batch: DirectoryBatch) => call(client => client.directoryBatch(version, batch)),
     onSuccess: async (n) => {
       await qc.invalidateQueries({ queryKey: keys.all });
       done(n);

@@ -40,7 +40,14 @@ let started = false;
 let sessionGeneration = 0;
 let workspaceRequest = 0;
 
+function enterRecovery(recovery: string) {
+  sessionGeneration++;
+  workspaceRequest++;
+  backendStore.set({ recovery, auth: 'signed_out', userId: undefined, email: undefined, workspaces: undefined, error: undefined });
+}
+
 async function applySession(session: Session | null): Promise<void> {
+  if (backendStore.get().recovery) return;
   sessionGeneration++;
   if (session === null) {
     backendStore.set({ auth: 'signed_out', userId: undefined, email: undefined, workspaces: undefined, error: undefined });
@@ -59,7 +66,7 @@ async function applySession(session: Session | null): Promise<void> {
 export async function reloadWorkspaces(): Promise<void> {
   const generation = sessionGeneration;
   const user = backendStore.get().userId;
-  if (user === undefined) return;
+  if (user === undefined || backendStore.get().recovery) return;
   const request = ++workspaceRequest;
   const stillCurrent = () => request === workspaceRequest && generation === sessionGeneration && backendStore.get().userId === user;
   try {
@@ -77,10 +84,10 @@ export function startBackend(): void {
   const web = Platform.OS === 'web';
   // Let Supabase consume the web fragment. Never persist the reset URL or tokens.
   const webParams = web && typeof window !== 'undefined' ? new URLSearchParams(window.location.hash.slice(1)) : undefined;
-  const recovering = webParams?.get('type') === 'recovery';
+  const recovering = webParams?.getAll('type').includes('recovery');
   if (recovering || webParams?.get('error_code') === 'otp_expired') {
     setPreference('backend', 'live');
-    backendStore.set({ recovery: recovering ? 'checking' : 'expired' });
+    enterRecovery(recovering ? 'checking' : 'expired');
   }
   const auth = supabase().auth;
   if (!web) {
@@ -97,7 +104,7 @@ export function startBackend(): void {
       if (!parsed) return;
       handling = true;
       setPreference('backend', 'live');
-      backendStore.set({ recovery: 'checking' });
+      enterRecovery('checking');
       try {
         if (!('code' in parsed)) throw new Error();
         const { data, error } = await auth.exchangeCodeForSession(parsed.code);
@@ -130,15 +137,25 @@ export function startBackend(): void {
   auth.onAuthStateChange((event, session) => {
     if (event === 'PASSWORD_RECOVERY' && session) {
       setPreference('backend', 'live');
-      backendStore.set({ recovery: session.user.id });
+      enterRecovery(session.user.id);
+      return;
     }
-    if (event === 'SIGNED_OUT' && backendStore.get().recovery) {
-      backendStore.set({ recovery: undefined, auth: 'signed_out', userId: undefined, email: undefined, workspaces: undefined });
+    if (event === 'SIGNED_OUT') {
+      sessionGeneration++;
+      backendStore.set({ recovery: undefined, auth: 'signed_out', userId: undefined, email: undefined, workspaces: undefined, error: undefined });
+      return;
     }
+    // Supabase can also emit INITIAL_SESSION and USER_UPDATED while resetting.
+    // Those sessions only authorize password changes, never workspace reads.
+    if (backendStore.get().recovery) return;
     // Token refreshes keep the same user and workspaces.
     if (event === 'TOKEN_REFRESHED' && session?.user.id === backendStore.get().userId) return;
     // Defer: Supabase recommends not awaiting other calls inside this callback.
-    setTimeout(() => void applySession(session), 0);
+    // Only the most recent event may attach a workspace after this callback.
+    const current = ++sessionGeneration;
+    setTimeout(() => {
+      if(current===sessionGeneration)void applySession(session);
+    }, 0);
   });
 }
 

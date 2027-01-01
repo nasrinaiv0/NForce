@@ -102,7 +102,7 @@ select pg_temp.expect(public.hours_settings(pg_temp.c('org'))->>'version'='1','i
 select pg_temp.expect(public.hours_settings(pg_temp.c('other'))->>'version'='0','independent tenant');
 select pg_temp.denied($$select public.save_hours_settings(pg_temp.c('org'),0,'{}')$$,'40001','stale policy');
 select pg_temp.as_user(4);
-select pg_temp.expect(pg_temp.target(480),'Clock updates the target when lunch is paid');
+select pg_temp.expect(pg_temp.target(450),'A policy edit cannot rewrite the allowance of an existing duty');
 select pg_temp.expect(public.clock_activities(pg_temp.c('org'))->'items'->-1->'paid'='false','changing a rule does not change active lunch');
 select public.sync_clock_event(pg_temp.c('org'),pg_temp.u(4),'break_end','resume-work-02','web');
 select public.tag_clock_activity(pg_temp.c('org'),pg_temp.u(4),'lunch','tag-unpaid-01','web',pg_temp.c('session'),0);
@@ -119,4 +119,54 @@ select pg_temp.denied($$select pg_temp.tag('break','off-clock-01')$$,'22023','no
 reset role;
 select pg_temp.denied($$update app.activity_mark set paid=false$$,'42501','no historical rewrites');
 select pg_temp.expect((select count(*)=2 from app.activity_mark where not paid),'two distinct unpaid activities');
+-- Organization-defined activity codes and separate preview rules.
+select pg_temp.as_user(1);
+create function pg_temp.extend_catalog(patch jsonb) returns jsonb language sql as $$
+ select public.save_hours_settings(pg_temp.c('org'),1,(public.hours_settings(pg_temp.c('org'))->'rule')||patch)
+$$;
+select pg_temp.denied($$select pg_temp.extend_catalog('{"enabled":["work","custom_01"]}')$$,'22023','unnamed tag');
+select pg_temp.denied($$select pg_temp.extend_catalog('{"labels":{"custom_25":"Support"}}')$$,'22023','unknown tag');
+select pg_temp.denied($$select pg_temp.extend_catalog('{"labels":{"custom_01":"Paid","custom_02":"paid"}}')$$,'22023','duplicate labels');
+select pg_temp.denied($$select pg_temp.extend_catalog('{"labels":{"custom_01":"Lunch"}}')$$,'22023','reserved name');
+select pg_temp.denied($$select pg_temp.extend_catalog('{"labels":{"custom_01":"=POWER(2,4)"}}')$$,'22023','unsafe label');
+select pg_temp.denied($$select pg_temp.extend_catalog('{"labels":{"work":"Unpaid"}}')$$,'22023','regular work fixed');
+select pg_temp.denied($$select pg_temp.extend_catalog('{"labels":{"custom_01":"Cafe\u0301","custom_02":"CAFÉ"}}')$$,'22023','same name in alternate Unicode spelling');
+select pg_temp.denied($$select pg_temp.extend_catalog('{"labels":{"custom_01":"Reunio\u0301n"}}')$$,'22023','alternate spelling of a reserved name');
+select pg_temp.denied($$select pg_temp.extend_catalog('{"labels":{"custom_01":12345}}')$$,'22023','normalization keeps types strict');
+savepoint pasted_label;
+select pg_temp.expect(pg_temp.extend_catalog('{"labels":{"custom_01":"Cafe\u0301"}}')#>>'{rule,labels,custom_01}'='Café','canonical Unicode title');
+rollback to pasted_label;
+select pg_temp.extend_catalog('{"labels":{"custom_01":"Quality review","meeting":"Briefing"},"enabled":["work","custom_01","meeting"]}');
+select pg_temp.expect(public.hours_settings(pg_temp.c('other'))->'rule'->'labels' is null,'tenant catalog separate');
+select pg_temp.as_user(4);
+select pg_temp.denied($$select public.save_work_thresholds(pg_temp.c('org'),2,'{}')$$,'42501','staff cannot write thresholds');
+select public.sync_clock_event(pg_temp.c('org'),pg_temp.u(4),'clock_in','custom-start-01','web');
+insert into context select 'shift2',id from public.attendance_events where idempotency_key='custom-start-01';
+select public.tag_clock_activity(pg_temp.c('org'),pg_temp.u(4),'custom_01','custom-tag-01','web',pg_temp.c('shift2'),2);
+select pg_temp.as_user(1);
+select pg_temp.denied($$select public.save_hours_settings(pg_temp.c('org'),2,
+ ((public.hours_settings(pg_temp.c('org'))->'rule')-'labels')||'{"enabled":["work"]}')$$,'22023','never recycle a named custom code');
+select public.save_hours_settings(pg_temp.c('org'),2,(public.hours_settings(pg_temp.c('org'))->'rule')||
+ '{"labels":{"custom_01":"Client review"},"unpaid":["custom_01"]}');
+select pg_temp.denied($$select public.save_work_thresholds(pg_temp.c('org'),2,'{}')$$,'40001','stale threshold editor');
+select pg_temp.denied($$select public.save_work_thresholds(pg_temp.c('org'),3,'{"regular":450,"minimumOT":15,"nightStart":360,"nightEnd":360}')$$,'22023','overlapping night times');
+select pg_temp.denied($$select public.save_work_thresholds(pg_temp.c('org'),3,'{"regular":450,"minimumOT":15,"nightStart":1200,"nightEnd":360,"unpaid":[]}')$$,'22023','threshold command refuses activity fields');
+select public.save_work_thresholds(pg_temp.c('org'),3,'{"regular":450,"minimumOT":15,"nightStart":1260,"nightEnd":300}');
+select pg_temp.expect(public.hours_settings(pg_temp.c('org'))#>>'{rule,labels,custom_01}'='Client review','thresholds preserve catalog');
+select pg_temp.as_user(4);
+select pg_temp.expect(public.clock_activities(pg_temp.c('org'))#>'{items,-1}' @> '{"tag":"custom_01","paid":true,"label":"Quality review"}','started tag frozen');
+select public.tag_clock_activity(pg_temp.c('org'),pg_temp.u(4),'work','custom-resume-01','web',pg_temp.c('shift2'),4);
+select public.tag_clock_activity(pg_temp.c('org'),pg_temp.u(4),'custom_01','custom-tag-02','web',pg_temp.c('shift2'),4);
+select pg_temp.expect(public.clock_activities(pg_temp.c('org'))#>'{items,-1}' @> '{"tag":"custom_01","paid":false,"label":"Client review"}','new tag unpaid');
+select public.sync_clock_event(pg_temp.c('org'),pg_temp.u(4),'break_end','custom-finish-01','web');
+select public.sync_clock_event(pg_temp.c('org'),pg_temp.u(4),'clock_out','custom-out-01','web');
+select pg_temp.as_user(7);
+select pg_temp.expect(public.working_hours_people(pg_temp.c('org'),pg_temp.u(7))#>>'{labels,custom_01}'='Client review','scoped picker receives tag names');
+reset role;
+select pg_temp.expect((select app.hour_rule(id,(now() at time zone time_zone)::date)->>'regular'='480' and
+ app.hour_rule(id,(now() at time zone time_zone)::date+1) @> '{"regular":450,"minimumOT":15,"nightStart":1260,"nightEnd":300}'
+ from public.organizations where id=pg_temp.c('org')),'future local shifts only');
+select pg_temp.expect((select app.hour_tags(id,pg_temp.u(4),(now() at time zone time_zone)::date,time_zone,clock_timestamp())
+ @> '[{"label":"Quality review","paid":true},{"label":"Client review","paid":false}]'
+ from public.organizations where id=pg_temp.c('org')),'tag history uses original version');
 rollback;

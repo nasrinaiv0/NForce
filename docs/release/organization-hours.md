@@ -14,7 +14,9 @@ In **Organization → Clock activities**, an authorized workspace administrator 
 | Meeting | Paid | Visibility and paid status |
 | Training, administrative work and system issues | Paid | Visibility and paid status |
 
-A setting change affects future clock actions in this organization. Regular work stays paid so there is always a way to return to the work timer. Night hours, overtime thresholds and the definition of deductible hours stay outside this editor. Hidden tags stay in historical records.
+Under **Activity list**, select **Add activity** to create up to 24 additional activities per organization. Use a distinct name up to 40 characters long. Built-in activities other than Regular work can also be renamed. Hiding an activity preserves its identifier. Rename it for the same purpose or create a new activity if its meaning changes. The name and paid status on each existing clock event are preserved. The clock uses the updated list for the next action. A change to the scheduled unpaid lunch allowance starts on the following local work date.
+
+Use **Overtime and night hours** to change daily regular minutes, minimum qualifying overtime and the local night window. The defaults are 480 regular minutes, a 30-minute minimum and 22:00 to 06:00. Each tab retains its unsaved changes when switching tabs. Save each section separately. A conflicting update requires a refresh. Check the effective date before comparing shifts. These controls affect future review calculations. Accounting and statutory approval remain separate. Total deductible hours always use late plus undertime.
 
 The demo uses fictional data and resets on reload. Live persistence requires the pending migrations. Use an independently approved local policy, including any applicable minimum paid rest obligations, before allowing edits in a real organization.
 
@@ -25,9 +27,11 @@ The demo uses fictional data and resets on reload. Live persistence requires the
 3. Selecting an unpaid activity pauses the work timer once. Use **Resume work** or clock out.
 4. Check the activity history. A new policy applies to new actions. The status recorded for a started activity survives changes to the policy and to its visibility.
 
-If the connection drops, the current account can queue up to 24 actions within one shift. Only valid next actions are offered. Keep the page open on the web. Reconnect before starting another shift. NForce records an action at the server time when it reaches the server. A break and a return queued during an outage can therefore appear very close together. Review the timeline and request a time adjustment for any missing interval.
+If the connection drops, the current account can queue up to 24 actions within one shift. Only valid next actions are offered. Keep the page open until you can confirm that the actions are saved. Reconnect before starting another shift. NForce records an action at the server time when it reaches the server. A break and a return queued during an outage can therefore appear very close together. Review the timeline and request a time adjustment for any missing interval.
 
-A retry reuses the same receipt and shift. Server time at reconnect determines the timestamp of an action that did not reach the server. If the server recorded the original, the receipt prevents it being counted twice. If the applicable policy changed before an unrecorded tag reached the server, review the updated label and reselect it. When a receipt needs manual review, refresh the recorded timeline first. Web recovery lasts for the open page. Native recovery uses the device's secure session storage.
+A retry reuses the same receipt and shift. Server time at reconnect determines the timestamp of an action that did not reach the server. If the server recorded the original, the receipt prevents it being counted twice. If the applicable policy changed before an unrecorded tag reached the server, review the updated label and reselect it. When a receipt needs manual review, refresh the recorded timeline first. Supported browsers store encrypted receipts in IndexedDB under the project, organization and user. Sign-in remains in memory. If secure storage is unavailable, keep the page open. Clearing site data can erase unsynced actions. Native recovery uses the device vault.
+
+Automatic resend applies to the same active session. After a reload or sign-in, open Clock as the original employee in the same organization. Inspect the timeline before choosing to sync or discard persisted actions. An old action without a verifiable shift link may require manual correction. Discarding a receipt leaves existing server records intact.
 
 ## Review employee hours
 
@@ -43,9 +47,17 @@ The hours grid has a date for each row. On desktop, scroll sideways using the to
 - **Total deductible hours** equal late plus undertime only. Absence and excess unpaid gaps remain separate. A full missed day records absence, with zero late and undertime. Open and future shifts do not generate final deductions.
 - A dash represents a figure that cannot be verified yet. For instance, older numeric adjustments lack the boundaries needed to place the extra time into night, holiday or overtime intervals. Payroll must reconcile those records.
 
+### Compare employees
+
+Open **Payroll audits → Team hours** as a Supervisor, Manager or authorized Payroll reviewer. Filter by dates, employee, manager, team and department. The report includes at most 366 calendar dates and 50,000 employee-days. For a group of 1,000 people, choose up to 50 days. Use smaller groups for an annual report. Large selections need an explicit **Load team hours** and **Refresh report**.
+
+Switch between **Employee totals** and **Daily rows**. Filters for status, clock activity and exceptions narrow the daily rows before totals are calculated. Select an employee or day to investigate the schedule. Choose columns before exporting to Excel, CSV or PDF. The server rechecks access to the selected employees. A changed roster, expired session or incomplete page requires reloading. Treat downloaded files as confidential employee data.
+
 ### Correct time from a schedule
 
 Open a day in the employee schedule or hours table. Review the punches and scheduled hours. Enter a change to the last out time, add or remove a specific interval, or review a proposed fill for schedule gaps. Include a reason and verify the recalculated preview.
+
+An authorized scheduler can publish a future weekly pattern with rest days, shift times and a planned meal start and length. The effective date defaults to tomorrow and must fall within the next 366 days, on or after the latest published pattern. For an overnight shift, the meal may fall after midnight. Earlier dates retain the pattern in force at the time. If published assignments are unavailable, retry the schedule before deciding on an adjustment.
 
 When the schedule specifies an unpaid meal duration without a start time, NForce places the unobserved part at mid-shift for the suggested gaps and late or undertime calculations. Recorded pauses and approved worked intervals take precedence. Review a suggested gap against the actual meal before sending it.
 
@@ -62,6 +74,6 @@ A completed payroll audit is read-only. Employees see their own released results
 
 ## Rollout and verification
 
-Apply pending migrations only after the organization has an approved database, a tested restore plan and authorization to proceed. In a disposable database, apply migrations in filename order and run the SQL suite with `npm run test:db`. Run `npm run verify`, export the fictional web app with `npm run build:web`, and use the local Playwright tests under `scripts`. The clock reconnect test requires the synthetic backend export described in the script. Test representative roles, device recovery, concurrent edits and month-end evidence separately in staging.
+Apply pending migrations only after the organization has an approved database, a tested restore plan and authorization to proceed. In a disposable database, apply migrations in filename order and run the SQL suite with `npm run test:db`. Run `npm run verify`, export the fictional web app with `npm run build:demo`, and use the local Playwright tests under `scripts`. The clock reconnect test requires the synthetic backend export described in the script. Test representative roles, device recovery, concurrent edits and month-end evidence separately in staging.
 
 For a demo rollback, restore the previous static deployment. For an activated workspace, restrict writes first and preserve the immutable time evidence. Reconcile outstanding receipts and decisions with payroll before restoring a verified backup or deploying a forward fix. Historical audits must retain their original schedules, classifications and recorded activity flags.

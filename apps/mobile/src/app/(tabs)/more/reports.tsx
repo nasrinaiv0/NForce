@@ -34,6 +34,7 @@ const RISK_ICON: Readonly<Record<ExecutiveReport['risks'][number]['key'], IconNa
 
 export default function ReportsScreen() {
   const session = useSession();
+  if (session.isError) return <Screen><ErrorState onRetry={() => void session.refetch()} /></Screen>;
   if (session.data === undefined) {
     return (
       <Screen>
@@ -259,9 +260,11 @@ function PersonalReport() {
   const report = useAttendanceReport('me', 4);
   const sheet = useTimesheet();
   return (
-    <Screen onRefresh={() => report.refetch()} maxWidth={1100}>
+    <Screen onRefresh={() => Promise.all([report.refetch(), sheet.refetch()])} maxWidth={1100}>
       <Text variant="title2">{i18n.t('reports.myReport')}</Text>
-      {report.data === undefined ? (
+      {report.isError ? (
+        <ErrorState onRetry={() => void report.refetch()} message={errorMessage(report.error, i18n.t('common.errorBody'))} />
+      ) : report.data === undefined ? (
         <LoadingBlock rows={3} height={100} />
       ) : (
         <>
@@ -281,7 +284,9 @@ function PersonalReport() {
           </Card>
         </>
       )}
-      {sheet.data !== undefined && (
+      {sheet.isError ? (
+        <ErrorState onRetry={() => void sheet.refetch()} message={errorMessage(sheet.error, i18n.t('common.errorBody'))} />
+      ) : sheet.data !== undefined && (
         <Card style={{ gap: t.space.lg }} onPress={() => router.push('/more/timesheets')} accessibilityLabel={i18n.t('timesheet.breakdown')}>
           <SectionHeader title={`${i18n.t('timesheet.breakdown')} · ${i18n.date(sheet.data.periodStart, { month: 'short', day: 'numeric' })}`} />
           <PayLinesList lines={sheet.data.summary} i18n={i18n} emptyLabel={i18n.t('timesheet.noEntries')} />

@@ -60,8 +60,8 @@ export function buildDayRecord(input: DayRecordInput): DayRecord {
     workedMinutes: c?.workedMinutes ?? 0,
     overtimeMinutes: c?.overtimeMinutes ?? 0,
     nightMinutes: c?.nightMinutes ?? 0,
-    restDayMinutes: c?.restDay === true ? c.workedMinutes : 0,
-    holidayMinutes: c?.holiday !== undefined ? c.workedMinutes : 0,
+    restDayMinutes: c?.restDayMinutes ?? (c?.restDay === true ? c.workedMinutes : 0),
+    holidayMinutes: c?.holidayMinutes ?? (c?.holiday !== undefined ? c.workedMinutes : 0),
     missedPunch: input.missedPunch === true,
   };
 }

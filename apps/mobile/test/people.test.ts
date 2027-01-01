@@ -127,10 +127,12 @@ describe('Publish a weekly pattern', () => {
     await api.publishSchedule(jordan, schedule);
     expect(
       (await api.teamSchedule('2026-11-23', '2026-11-24')).find((p) => p.person.id === jordan)?.days.map((d) => d.cell.kind),
-    ).toEqual(['off', 'shift']);
+    ).toEqual(['shift', 'shift']);
+    expect((await api.teamSchedule('2026-11-30','2026-12-01')).find(p=>p.person.id===jordan)?.days.map(d=>d.cell.kind)).toEqual(['off','shift']);
     persona = 'staff';
     expect(await api.profile(jordan)).toMatchObject({ shift: '22:30–07:30', restDays: [1, 7], access: { canSchedule: false } });
     expect(await api.shifts('2026-11-23', '2026-11-24')).toMatchObject([
+      { date: '2026-11-23', start:'2026-11-23T01:00:00.000Z', end:'2026-11-23T10:00:00.000Z' },
       { date: '2026-11-24', start: '2026-11-24T14:30:00.000Z', end: '2026-11-24T23:30:00.000Z', night: true },
     ]);
   });

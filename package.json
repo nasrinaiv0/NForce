@@ -9,11 +9,14 @@
   "scripts": {
     "typecheck": "npm run typecheck --workspaces --if-present",
     "lint": "npm run lint --workspaces --if-present",
-    "test": "node --test scripts/check-web-config.test.cjs && npm run test --workspaces --if-present",
+    "test": "npm run test:tools && npm run test --workspaces --if-present",
+    "test:tools": "node --test scripts/check-sample.test.cjs scripts/check-web-config.test.cjs scripts/notification-delivery.test.mjs scripts/provider-rehearsal.test.mjs scripts/ph-2316-envelope.test.mjs",
     "test:db": "./scripts/test-db.sh",
     "verify": "npm run typecheck && npm run lint && npm run test",
     "start": "npm run start -w @nforce/mobile",
     "web": "npm run web -w @nforce/mobile",
+    "check:sample": "node scripts/check-sample.cjs",
+    "build:demo": "npm run build:web && npm run check:sample",
     "build:web": "node scripts/check-web-config.cjs && npm run export:web -w @nforce/mobile --"
   },
   "devDependencies": {

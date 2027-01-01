@@ -50,7 +50,10 @@ export function useReports(start: DateKey) {
     refetchInterval: 30000,
   });
   const plan=planner.isError?undefined:planner.data;
-  return {...result,data:plan&&result.data?overlayReports(result.data,plan):result.data};
+  // The server already resolves the authorized schedule. Demo also uses
+  // the published calendar. A failed read must never expose a substitute.
+  return {...result,isError:result.isError||planner.isError,refetch:()=>Promise.all([result.refetch(),planner.refetch()]),
+    data:plan&&result.data&&!result.isError?overlayReports(result.data,plan):undefined};
 }
 
 export function MyTeam() {

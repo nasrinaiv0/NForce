@@ -1,5 +1,6 @@
 import { useMutation, useQueryClient } from '@tanstack/react-query';
-import { View } from 'react-native';
+import {webClockAvailable} from '@/data/webClockStorage';
+import { Platform,View } from 'react-native';
 import { availableFollowups, clockSequence, maxSequence, type Followup } from '@/data/clockSequence';
 import { isPaid } from '@/data/hourLedger';
 import { currentApi, errorMessage, keys, newIdempotencyKey } from '@/data/queries';
@@ -29,7 +30,7 @@ export function ClockQueue({
     if (s.type === 'break_end') return resume;
     if (s.type !== 'activity') return t(`clock.${s.type}`);
     const pay = policy && s.policyVersion === policy.version ? ' · ' + payLabel(l, isPaid(s.activity, policy.rule)) : '';
-    return activityName(l, s.activity) + pay;
+    return activityName(l, s.activity,policy?.version===s.policyVersion?policy?.rule.labels:undefined) + pay;
   };
   const append = useMutation({
     networkMode: 'always',
@@ -58,6 +59,7 @@ export function ClockQueue({
       <Text accessibilityLiveRegion="polite" variant="subhead">
         {steps.map(describe).join('  →  ')}
       </Text>
+      {Platform.OS==='web'&&!webClockAvailable()&& <Text color="warning" accessibilityRole="alert">{l('Keep this page open. This browser cannot save pending actions across reloads.', 'No cierre la página. Este navegador no puede conservar las acciones pendientes.', 'Panatilihing bukas ang pahina. Hindi maitatago ang mga aksyon kapag ni-reload.')}</Text>}
       <Text>{t(pending.manual ? 'clock.checkAction' : 'clock.interrupted')}</Text>
       {(steps.length > 1 || !!options.length) && (
         <Text variant="footnote" color="textSecondary">
@@ -81,7 +83,7 @@ export function ClockQueue({
                 ? resume
                 : id === 'clock_out'
                   ? t('clock.clock_out')
-                  : activityName(l, id) + ' · ' + payLabel(l, !!policy && isPaid(id, policy.rule)),
+                  : activityName(l, id,policy?.rule.labels) + ' · ' + payLabel(l, !!policy && isPaid(id, policy.rule)),
           }))}
         />
       )}

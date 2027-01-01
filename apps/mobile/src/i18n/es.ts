@@ -847,7 +847,7 @@ export const es: Messages = {
   'people.invites.failed': 'La invitación ya no está disponible o tus permisos cambiaron. Actualiza y vuelve a intentarlo.',
   'people.schedule.edit': 'Editar horario',
   'people.schedule.publish': 'Publicar horario',
-  'people.schedule.help': 'Turno semanal en {zone}. Al publicar, el horario del empleado se actualiza de inmediato.',
+  'people.schedule.help': 'Turno semanal en {zone}. El cambio rige desde la fecha elegida y conserva los turnos anteriores.',
   'people.schedule.start': 'Inicio (HH:MM)',
   'people.schedule.end': 'Fin (HH:MM)',
   'people.schedule.overnight': 'Termina al día siguiente',

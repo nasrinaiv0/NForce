@@ -19,7 +19,7 @@ export function ClockSync({ children }: { children: ReactNode }) {
   const { mutate, variables, status, error } = resolve;
   const attempted = variables?.key;
 
-  // Web receipts stay in memory. A reload would lose the pending shift.
+  // Even a durable receipt needs a new login and explicit review after reload.
   const hasPending = !!pending.data;
   useEffect(() => {
     if (!hasPending || typeof window === 'undefined' || !window.addEventListener) return;

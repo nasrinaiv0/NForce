@@ -126,7 +126,7 @@ export default function ClockScreen() {
       {
         onSuccess: () => {
           haptics.success();
-          AccessibilityInfo.announceForAccessibility(activityName(l, tag));
+          AccessibilityInfo.announceForAccessibility(activityName(l, tag,tagData.rule.labels));
         },
         onError: (e) => {
           haptics.error();
@@ -135,11 +135,11 @@ export default function ClockScreen() {
       },
     );
   };
-  const label = (a: Activity, paid: boolean) => activityName(l, a) + ' · ' + payLabel(l, paid);
+  const label = (a: Activity, paid: boolean,original?:string) => (original??activityName(l, a)) + ' · ' + payLabel(l, paid);
   const last = tagData?.items.at(-1);
   const history = tagData?.items.map((item, idx) => ({
     at: item.at,
-    label: idx === 0 ? tr('clock.event.clock_in') : label(item.tag, item.paid),
+    label: idx === 0 ? tr('clock.event.clock_in') : label(item.tag, item.paid,item.label),
     icon:
       idx === 0
         ? ACTION_ICON.clock_in
@@ -240,15 +240,15 @@ export default function ClockScreen() {
                         value={currentTag}
                         options={tagData.rule.enabled.map((tag) => ({
                           id: tag,
-                          label: label(tag, tag === currentTag ? last.paid : isPaid(tag, tagData.rule)),
+                          label: tag===currentTag?label(tag,last.paid,last.label):label(tag,isPaid(tag,tagData.rule),tagData.rule.labels?.[tag]),
                         }))}
-                        placeholder={label(currentTag, last.paid)}
+                        placeholder={label(currentTag, last.paid,last.label)}
                         disabled={disabled || !start}
                         onChange={changeTag}
                       />
                     ) : (
                       <Text variant="headline" align="center">
-                        {label(currentTag, last.paid)}
+                        {label(currentTag, last.paid,last.label)}
                       </Text>
                     )}
                     <Text variant="footnote" tabular align="center" color="textSecondary">

@@ -4,6 +4,7 @@ import { StyleSheet, View } from 'react-native';
 
 import { useMemo } from 'react';
 
+import { NotificationDelivery } from '@/components/NotificationDelivery';
 import { Button } from '@/components/Button';
 import { Icon, type IconName } from '@/components/Icon';
 import { ListControls, useListView } from '@/components/ListView';
@@ -73,6 +74,7 @@ export default function NotificationsScreen() {
 
   return (
     <Screen onRefresh={() => notifications.refetch()} maxWidth={800}>
+      {!!session.data&&!session.isError&&<NotificationDelivery key={session.data.organization.id+session.data.user.id+session.data.role} session={session.data}/>}
       {notifications.isError ? (
         <ErrorState onRetry={() => void notifications.refetch()} message={errorMessage(notifications.error, i18n.t('common.errorBody'))} />
       ) : notifications.data === undefined ? (

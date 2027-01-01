@@ -1,4 +1,4 @@
-import { parseDateKey, type DateKey } from '@nforce/core';
+import { addDays, isDateKey, parseDateKey, type DateKey } from '@nforce/core';
 import { z } from 'zod';
 
 import {
@@ -12,8 +12,19 @@ import {
 } from './types';
 
 const time = /^(?:[01]\d|2[0-3]):[0-5]\d$/;
-export function validSchedule({ start, end, restDays }: WeeklySchedule): boolean {
+const wallMinute = (s:string) => Number(s.slice(0,2))*60+Number(s.slice(3));
+export function mealDuration(value:WeeklySchedule) {
+  const span=(wallMinute(value.end)-wallMinute(value.start)+1440)%1440;
+  return value.mealMinutes??(span>60?60:0);
+}
+export function validSchedule({ start, end, restDays, effectiveFrom, mealStart, mealMinutes }: WeeklySchedule): boolean {
+  const span=(wallMinute(end)-wallMinute(start)+1440)%1440;
+  const duration=mealMinutes??(span>60?60:0);
+  const offset=mealStart?(wallMinute(mealStart)-wallMinute(start)+1440)%1440:0;
   return (
+    (effectiveFrom===undefined||isDateKey(effectiveFrom))&&
+    Number.isInteger(duration)&&duration>=0&&duration<=180&&duration<span&&
+    (mealStart===undefined|| (time.test(mealStart)&&duration>0&&offset>0&&offset+duration<span))&&
     time.test(start) &&
     time.test(end) &&
     start !== end &&
@@ -23,7 +34,14 @@ export function validSchedule({ start, end, restDays }: WeeklySchedule): boolean
   );
 }
 
-export function scheduleForSave(pattern: WeeklySchedule): WeeklySchedule {
+export function validEffectiveDay(date: DateKey, today: DateKey, latest?: DateKey) {
+  return isDateKey(date)&&date>today&&date<=addDays(today,366)&&(!latest||date>=latest);
+}
+
+export function scheduleForSave(pattern: WeeklySchedule, today?:DateKey, latest?:DateKey): WeeklySchedule {
+  if (today && !validEffectiveDay(pattern.effectiveFrom??addDays(today,1),today,latest)) {
+    throw new ApiError('invalid','Choose a future work date on or after the latest schedule, within 366 days.');
+  }
   if (!validSchedule(pattern)) throw new ApiError('invalid', 'Check the shift times and rest days.');
   return { ...pattern, restDays: [...pattern.restDays].sort((a, b) => a - b) };
 }

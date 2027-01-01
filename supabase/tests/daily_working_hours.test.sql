@@ -93,7 +93,16 @@ select pg_temp.expect(v->>'organizationId'=pg_temp.c('org')::text and v->>'viewe
   and not exists(select from jsonb_array_elements(v->'people') p
       where p-array['userId','name','department','team','managers']<>'{}'::jsonb),
   'Manager sees only direct and indirect report labels without attendance or payroll fields') from data;
+with data as (select public.team_working_hours(pg_temp.c('org'),pg_temp.u(2),array[pg_temp.u(7),pg_temp.u(4)],'2026-01-05','2026-01-11') v)
+select pg_temp.expect(jsonb_array_length(v)=2 and v#>>'{0,userId}'=pg_temp.u(7)::text and v#>>'{1,userId}'=pg_temp.u(4)::text
+  and jsonb_array_length(v#>'{0,days}')=7 and v::text!~*'(cents|salary|gross|amount|multiplier|taxable|reason|minutesPay|reference|note)',
+ 'Team batch is ordered and includes no pay or personal data') from data;
+select pg_temp.denied($$select public.team_working_hours(pg_temp.c('org'),pg_temp.u(2),array[pg_temp.u(4),pg_temp.u(10)],'2026-01-05','2026-01-11')$$,'42501','one unauthorized employee rejects the whole page');
+select pg_temp.denied($$select public.team_working_hours(pg_temp.c('org'),pg_temp.u(2),array[pg_temp.u(4),pg_temp.u(4)],'2026-01-05','2026-01-11')$$,'22023','no duplicate people');
+select pg_temp.denied($$select public.team_working_hours(pg_temp.c('org'),pg_temp.u(2),array[pg_temp.u(4)],'2026-01-05','2026-02-11')$$,'22023','no oversized page');
+select pg_temp.denied($$select public.team_working_hours(pg_temp.c('org'),pg_temp.u(2),array[pg_temp.u(2)],'2026-01-05','2026-01-11')$$,'42501','viewer never in team results');
 select pg_temp.as_user(7);
+select pg_temp.denied($$select public.team_working_hours(pg_temp.c('org'),pg_temp.u(2),array[pg_temp.u(4)],'2026-01-05','2026-01-11')$$,'42501','forged manager');
 with data as (select public.working_hours_people(pg_temp.c('org'),pg_temp.u(7))->'people' p)
 select pg_temp.expect(jsonb_array_length(p)=1 and p#>>'{0,userId}'=pg_temp.u(4)::text
   and jsonb_array_length(p#>'{0,managers}')=1,'Supervisor names stop at the viewer') from data;
@@ -137,6 +146,23 @@ select pg_temp.expect((select r->'days'->0 @>
     '{"firstIn":"2026-01-05T01:00:00+00:00","lastOut":"2026-01-05T10:45:00.123456+00:00","workedMinutes":465,"adjustmentMinutes":60,"breakMinutes":60}'
    from jsonb_array_elements(public.workforce_week(pg_temp.c('org'),'2026-01-05')) r where r->>'userId'=pg_temp.u(4)::text),
    'weekly timesheet uses the corrected bounds while keeping the signed change separate');
+with changes as (select * from public.report_time_inputs(pg_temp.c('org'),auth.uid(),'2026-01-05','2026-01-11',pg_temp.u(4)))
+select pg_temp.expect((select count(*)=1 and bool_and(evidence @>
+ '{"pending":false,"tags":[],"tagsKnown":false,"adjustments":[{"minutes":15},{"minutes":60},{"minutes":-15}]}'
+ and actor_id=auth.uid() and organization_id=pg_temp.c('org') and zone='Asia/Manila'
+ and evidence::text!~*'(amount|cents|hourlyRate|gross|salary|reason|note|reference|taxable)') from changes where user_id is not null),
+ 'sparse attendance projection carries only approved changes and neutral time data');
+select pg_temp.denied($$select public.report_time_inputs(pg_temp.c('org'),pg_temp.u(4),'2026-01-05','2026-01-11',null)$$,
+ '42501','no report impersonation');
+select pg_temp.denied($$select public.report_time_inputs(pg_temp.c('org'),auth.uid(),'2026-01-01','2026-05-30',null)$$,
+ '22023','bounded attendance range');
+select pg_temp.as_user(10);
+select pg_temp.expect(not exists(select from public.report_time_inputs(pg_temp.c('org'),auth.uid(),'2026-01-05','2026-01-11',pg_temp.u(4))
+ where user_id is not null),'no report inputs for a sibling');
+select pg_temp.as_user(4);
+select pg_temp.expect(exists(select from public.report_time_inputs(pg_temp.c('org'),auth.uid(),'2026-01-05','2026-01-11',null)
+ where user_id=auth.uid() and jsonb_array_length(evidence->'adjustments')=3),'employee sees the same changes');
+select pg_temp.as_user(2);
 select pg_temp.denied($$select * from app.workforce_ranges$$,'42501','private range ledger');
 select pg_temp.denied($$select * from app.hour_anchor$$,'42501','private frozen schedules');
 reset role;

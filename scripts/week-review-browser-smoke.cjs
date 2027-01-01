@@ -71,6 +71,9 @@ const next = (date, n) => new Date(Date.parse(date + 'T00:00:00Z') + n * 8640000
               return reply([
                 { organization_id: org, name: 'Synthetic', time_zone: 'UTC', membership_id: member, role_key: role },
               ]);
+            case 'report_time_inputs':
+              return reply([]);
+            case 'schedule_directory':
             case 'org_directory':
               return reply([
                 {

@@ -12,7 +12,7 @@ import { Card } from '@/components/Surface';
 import { Text } from '@/components/Text';
 import { employeeInvitations } from '@/data/employeeInvitations';
 import { assignmentPatch, privateDraft, recordPatch, validEmail, validRecord, type AssignmentDraft } from '@/data/personnel';
-import { keys, useCreateEmployee, useDirectory, useEmployeeUnits, useProfile, useSession, useUpdateEmployee } from '@/data/queries';
+import { keys, workspaceCall, useCreateEmployee, useDirectory, useEmployeeUnits, useProfile, useSession, useUpdateEmployee } from '@/data/queries';
 import { liveConfigured, supabase } from '@/data/supabase';
 import {
   ApiError,
@@ -107,8 +107,9 @@ function Form({
   const live = usePreference('backend') === 'live' && liveConfigured;
   const create = useCreateEmployee();
   const update = useUpdateEmployee();
+  const call = workspaceCall(['live', session.organization.id, session.user.id, session.role]);
   const invite = useMutation({
-    mutationFn: (input: EmployeeInput) => employeeInvitations(supabase()).create(session.organization.id, input),
+    mutationFn: (input: EmployeeInput) => call(() => employeeInvitations(supabase()).create(session.organization.id, input)),
     gcTime: 0,
     onSuccess: () => query.invalidateQueries({ queryKey: keys.all }),
   });

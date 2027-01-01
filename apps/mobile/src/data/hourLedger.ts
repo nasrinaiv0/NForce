@@ -12,7 +12,7 @@ import {
 import { z } from 'zod';
 import { ApiError } from './types';
 
-export const activities = [
+export const standardActivities = [
   'work',
   'break',
   'lunch',
@@ -23,15 +23,85 @@ export const activities = [
   'admin',
   'system_issue',
 ] as const;
+export const customActivities = [
+  'custom_01',
+  'custom_02',
+  'custom_03',
+  'custom_04',
+  'custom_05',
+  'custom_06',
+  'custom_07',
+  'custom_08',
+  'custom_09',
+  'custom_10',
+  'custom_11',
+  'custom_12',
+  'custom_13',
+  'custom_14',
+  'custom_15',
+  'custom_16',
+  'custom_17',
+  'custom_18',
+  'custom_19',
+  'custom_20',
+  'custom_21',
+  'custom_22',
+  'custom_23',
+  'custom_24',
+] as const;
+export const activities = [...standardActivities, ...customActivities] as const;
+export type StandardActivity = (typeof standardActivities)[number];
 export type Activity = (typeof activities)[number];
+export const customActivity = (key: string): key is (typeof customActivities)[number] =>
+  key.startsWith('custom_') && (customActivities as readonly string[]).includes(key);
+const reservedNames: Record<StandardActivity, readonly string[]> = {
+  work: ['regular work', 'trabajo habitual', 'regular na trabaho'],
+  break: ['break', 'descanso', 'pahinga'],
+  lunch: ['lunch', 'almuerzo', 'tanghalian'],
+  special_project: ['special project', 'proyecto especial', 'espesyal na proyekto'],
+  coaching: ['coaching', 'orientación'],
+  meeting: ['meeting', 'reunión', 'pulong'],
+  training: ['training', 'capacitación', 'pagsasanay'],
+  admin: ['admin work', 'administración', 'administrasyon'],
+  system_issue: ['system issue', 'fallo de sistema', 'problema sa sistema'],
+};
+const activityLabel = z
+  .string()
+  .normalize('NFC')
+  .min(1)
+  .max(40)
+  .regex(/^[\p{L}\p{N}][\p{L}\p{N}\p{M} .&'’()\/-]*$/u)
+  .refine((s) => s === s.trim() && !s.includes('  '));
+const catalog = z.partialRecord(z.enum(activities), activityLabel).refine((labels) => {
+  const used = new Set<string>();
+  for (const [id, label] of Object.entries(labels)) {
+    const name = label.toLowerCase();
+    if (id === 'work' || used.has(name) || standardActivities.some((k) => k !== id && reservedNames[k].includes(name)))
+      return false;
+    used.add(name);
+  }
+  return true;
+});
+export type ActivityLabels = z.infer<typeof catalog>;
 const date = z
   .string()
   .refine(isDateKey)
   .transform((x) => x as DateKey);
 const instant = z.iso.datetime({ offset: true });
 const min = z.number().int().min(0).max(1440);
+export const workThresholds = z
+  .strictObject({ nightStart: min.max(1439), nightEnd: min.max(1439), minimumOT: min.max(960), regular: min.min(1).max(960) })
+  .refine((r) => r.nightStart !== r.nightEnd && r.regular + r.minimumOT <= 1440);
+export type WorkThresholds = z.infer<typeof workThresholds>;
+export const thresholdsFor = ({ regular, minimumOT, nightStart, nightEnd }: WorkThresholds): WorkThresholds => ({
+  regular,
+  minimumOT,
+  nightStart,
+  nightEnd,
+});
 export const hoursRule = z
   .strictObject({
+    labels: catalog.optional(),
     unpaid: z
       .array(z.enum(activities))
       .max(activities.length - 1)
@@ -46,7 +116,7 @@ export const hoursRule = z
       .max(activities.length)
       .refine((a) => a.includes('work') && new Set(a).size === a.length),
   })
-  .refine((r) => r.nightStart !== r.nightEnd);
+  .refine((r) => r.nightStart !== r.nightEnd && r.regular + r.minimumOT <= 1440 && [...r.enabled, ...r.unpaid].every((k) => !customActivity(k) || !!r.labels?.[k]));
 export type HoursRule = z.infer<typeof hoursRule>;
 export const defaultHoursRule = (): HoursRule => ({
   unpaid: ['lunch'],
@@ -55,17 +125,18 @@ export const defaultHoursRule = (): HoursRule => ({
   nightEnd: 360,
   minimumOT: 30,
   regular: 480,
-  enabled: [...activities],
+  enabled: [...standardActivities],
 });
-// Keep policy edits aligned with app.valid_hour_rule. The activity editor
-// can change visibility and paid status only, never the payroll thresholds.
-export const activityPolicy = hoursRule.refine((candidate) => {
-  const defaults = defaultHoursRule();
-  return (['regular', 'nightStart', 'nightEnd', 'minimumOT'] as const).every((k) => candidate[k] === defaults[k]);
-});
+// Threshold edits have their own command. A tag can be hidden or renamed, never recycled.
+export function validActivityChange(previous: HoursRule, next: HoursRule) {
+  return (
+    JSON.stringify(thresholdsFor(previous)) === JSON.stringify(thresholdsFor(next)) &&
+    customActivities.every((id) => !previous.labels?.[id] || !!next.labels?.[id])
+  );
+}
 export const hoursConfig = z.strictObject({
   version: z.number().int().nonnegative(),
-  rule: activityPolicy,
+  rule: hoursRule,
   effective: date.nullable(),
 });
 export type HoursConfig = z.infer<typeof hoursConfig>;
@@ -80,7 +151,11 @@ export const tagHistory = z.strictObject({
   schedule: z.strictObject({ date, minutes: z.int().min(0).max(1500) }).nullish(),
   active: z.enum(activities).nullable(),
   since: instant.nullable(),
-  items: z.array(z.strictObject({ at: instant, tag: z.enum(activities), paid: z.boolean() })),
+  items: z.array(
+    z
+      .strictObject({ at: instant, tag: z.enum(activities), paid: z.boolean(), label: activityLabel.optional() })
+      .refine((x) => !customActivity(x.tag) || !!x.label),
+  ),
 });
 export type TagHistory = z.infer<typeof tagHistory>;
 const span = z.strictObject({ start: instant, end: instant });
@@ -100,12 +175,16 @@ const work = span
       .optional(),
   })
   .refine(rangeOK);
-const tag = span.extend({ tag: z.enum(activities), paid: z.boolean() }).refine(rangeOK);
+const tag = span
+  .extend({ tag: z.enum(activities), paid: z.boolean(), label: activityLabel.optional() })
+  .refine(rangeOK)
+  .refine((x) => !customActivity(x.tag) || !!x.label);
 const schedule = z
   .strictObject({
     start: instant.nullable(),
     end: instant.nullable(),
     unpaid: min,
+    mealStart: instant.optional(),
     pto: min,
     rest: z.boolean(),
     holiday: z.enum(['regular', 'special']).nullable(),
@@ -116,7 +195,9 @@ const schedule = z
     s.start && s.end
       ? Date.parse(s.end) > Date.parse(s.start) &&
         Date.parse(s.end) - Date.parse(s.start) <= 90000000 &&
-        s.unpaid <= (Date.parse(s.end) - Date.parse(s.start)) / 60000
+        s.unpaid <= (Date.parse(s.end) - Date.parse(s.start)) / 60000 &&
+        (!s.mealStart ||
+          (Date.parse(s.mealStart) >= Date.parse(s.start) && Date.parse(s.mealStart) + s.unpaid * 60000 <= Date.parse(s.end)))
       : s.start === null && s.end === null && s.unpaid === 0,
   );
 const hourDay = z.strictObject({
@@ -152,6 +233,7 @@ const payload = z.strictObject({
 export type HourLedger = z.infer<typeof payload>;
 export type HourQuery = { userId: string; from: DateKey; to: DateKey; revision?: number };
 const hourRoster = z.strictObject({
+  labels: catalog.optional(),
   organizationId: z.string().min(1),
   viewerId: z.string().min(1),
   people: z.array(
@@ -178,6 +260,7 @@ export interface HoursApi {
   clockActivities(): Promise<TagHistory>;
   hoursSettings(): Promise<HoursConfig>;
   saveHoursSettings(version: number, rule: HoursRule): Promise<HoursConfig>;
+  saveWorkThresholds(version: number, thresholds: WorkThresholds): Promise<HoursConfig>;
 }
 export function validHourPeriod({ from, to }: Pick<HourQuery, 'from' | 'to'>) {
   return (
@@ -331,6 +414,7 @@ export const minuteKeys = [
   'training',
   'admin',
   'system_issue',
+  ...customActivities,
 ] as const;
 export type MinuteKey = (typeof minuteKeys)[number];
 export type HourRow = {
@@ -356,12 +440,26 @@ export const reviewMetrics = [
   'regularHoliday',
 ] as const satisfies readonly MinuteKey[];
 export const trackedActivities = activities.filter((a) => a !== 'work');
+export function ledgerLabels(days: readonly HourDay[]): ActivityLabels {
+  const labels: ActivityLabels = {};
+  for (const day of days) {
+    Object.assign(labels, day.rule.labels);
+    for (const t of day.tags) if (t.label) labels[t.tag] = t.label;
+  }
+  return labels;
+}
+export function matchingColumns(labels: ActivityLabels = {}, keys: readonly MinuteKey[] = minuteKeys) {
+  return keys.filter((k) => !customActivity(k) || !!labels[k]);
+}
+export function visibleActivities(labels: ActivityLabels = {}) {
+  return trackedActivities.filter((k) => !customActivity(k) || !!labels[k]);
+}
 export interface HourFilters {
   status?: string | undefined;
   metric?: string | undefined;
   activity?: string | undefined;
 }
-export function matchesHourDay(row: HourRow, filter: HourFilters) {
+export function matchesHourDay(row: Pick<HourRow,'status'|'values'>, filter: HourFilters) {
   if (filter.status && row.status !== filter.status) return false;
   const metric = reviewMetrics.find((k) => k === filter.metric);
   if (filter.metric && (!metric || !row.values[metric])) return false;
@@ -391,8 +489,8 @@ function nightMinutes(s: number, e: number, zone: string, r: HoursRule) {
 // The roster records the meal length, not its wall-clock placement. Use
 // the middle of the shift only for an unobserved part of the scheduled
 // meal. Actual unpaid time and corrected work always take precedence.
-function plannedMeal(start: number, end: number, unpaid: number) {
-  const from = (start + end - unpaid * ms) / 2;
+function plannedMeal(start: number, end: number, unpaid: number, mealStart?: string) {
+  const from = mealStart ? Date.parse(mealStart) : (start + end - unpaid * ms) / 2;
   return { from, to: from + unpaid * ms };
 }
 export function computeHourDay(day: HourDay, zone: string, at: string): HourRow {
@@ -511,7 +609,7 @@ export function computeHourDay(day: HourDay, zone: string, at: string): HourRow 
       const inside = bounds.reduce((n, p) => n + (p.to - p.from) / ms, 0);
       const gaps = Math.max(0, (last - first) / ms - inside);
       const unpaid = plan?.unpaid ?? 0;
-      const meal = plannedMeal(start, end, unpaid);
+      const meal = plannedMeal(start, end, unpaid, plan?.mealStart);
       const remaining = Math.max(0, unpaid - gaps);
       const before = Math.min(remaining, overlap(start, first, meal.from, meal.to));
       const after = Math.min(remaining - before, overlap(last, end, meal.from, meal.to));
@@ -555,6 +653,10 @@ export function computeHourDay(day: HourDay, zone: string, at: string): HourRow 
     training: tagged('training'),
     admin: tagged('admin'),
     system_issue: tagged('system_issue'),
+    ...(Object.fromEntries(customActivities.map((k) => [k, tagged(k)])) as Record<
+      (typeof customActivities)[number],
+      number | null
+    >),
   };
   const status = day.locked
     ? 'locked'
@@ -601,7 +703,7 @@ export function suggestedGaps(d: HourDay, at: string): TimeSpan[] {
     b = Date.parse(schedule.end);
   let reserved = p.unpaid - pauses.reduce((sum, pause) => sum + overlap(a, b, Date.parse(pause.start), Date.parse(pause.end)), 0);
   if (reserved > 0) {
-    const { from, to } = plannedMeal(a, b, p.unpaid);
+    const { from, to } = plannedMeal(a, b, p.unpaid, p.mealStart);
     for (const gap of subtractSpans([{ start: iso(from), end: iso(to) }], blocked)) {
       if (reserved <= 0) break;
       const keep = Math.min(reserved, elapsed(gap));

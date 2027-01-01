@@ -89,6 +89,10 @@ export interface EmployeeUnits {
 }
 
 export interface WeeklySchedule {
+  /** Local work dates. Publishing a new pattern always preserves prior shifts. */
+  readonly effectiveFrom?: DateKey;
+  readonly mealStart?: string;
+  readonly mealMinutes?: number;
   readonly start: string;
   readonly end: string;
   readonly restDays: readonly number[];
@@ -148,7 +152,7 @@ export interface Shift {
 
 /** One person-day in a roster. */
 export type RosterCell =
-  | { readonly kind: 'shift'; readonly start: string; readonly end: string; readonly night: boolean; readonly minutes: number }
+  | { readonly kind: 'shift'; readonly start: string; readonly end: string; readonly night: boolean; readonly minutes: number; readonly mealMinutes?: number }
   | { readonly kind: 'off' }
   | { readonly kind: 'leave' }
   | { readonly kind: 'holiday'; readonly name: string };
@@ -457,6 +461,7 @@ export type ClockResolution = 'recorded'|'pending'|'returned'|'cancelled'|'disca
 
 export interface NForceApi extends WorkforceApi, AuditWorkspace, PersonalLayoutApi, HoursApi, PerformanceApi, SalesApi {
   hourRoster():Promise<HourRoster>;
+  workingHoursPage(page:import('./teamHours').TeamPage):Promise<import('./hourLedger').HourLedger[]>;
   session(): Promise<SessionInfo>;
   findReports(query:string):Promise<import('./reportLookup').LookupReport[]>;
   directoryBatch(version:number,input:DirectoryBatch):Promise<number>;
@@ -507,6 +512,7 @@ export interface NForceApi extends WorkforceApi, AuditWorkspace, PersonalLayoutA
   profile(userId: UserId): Promise<PersonProfile>;
   payroll(periodStart?: DateKey): Promise<PayrollView>;
   lockPayroll(periodStart: DateKey): Promise<void>;
+  payrollReadiness(input: import('./payrollReadiness').ReadinessRequest): Promise<import('./payrollReadiness').ReadinessReport>;
   admin(): Promise<AdminOverview>;
   saveDeal(input: DealInput): Promise<string>;
   dealActivity(id:string): Promise<DealActivity[]>;

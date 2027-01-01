@@ -2,7 +2,7 @@
 
 NForce brings schedules, timekeeping, approvals and payroll review together in role-based workspaces.
 
-> **Manager workspace demo, 2026-12-31.** NForce includes an Expo demo and a Supabase adapter with authentication. [Manager workspace](docs/architecture/manager-workspace.md) describes the new tables, team profiles, adjustment permissions, audit visibility and outstanding release work. Live accounting writes remain restricted. See the [progress log](docs/PROGRESS_LOG.md) for local verification and limits.
+> **Desktop workspace demo, January 2027.** Try the [sample site](https://nforce.nasrinai.com/) with fictional records. The [manager guide](docs/architecture/manager-workspace.md) covers reporting access and approvals. The [operations guide](docs/release/workspace-operations.md) covers the local checks and remaining launch requirements. Hosted migration is pending.
 
 ## What's inside
 
@@ -19,6 +19,7 @@ NForce brings schedules, timekeeping, approvals and payroll review together in r
 npm install
 npm run start        # Expo dev server (press i for iOS simulator, a for Android emulator)
 npm run web          # browser preview; append ?flavor=android to preview the Android look
+npm run build:demo   # export and check a sample-only web release
 npm run verify       # typecheck + lint + unit tests
 npm run test:db      # database migrations + RLS tests (requires PostgreSQL 15+ binaries)
 ```
@@ -35,13 +36,15 @@ In the app, open **More → Settings → Workspace profile (demo)** to switch be
 2. As Supervisor, open **Approvals**, select the timesheet row and endorse it. As Manager, review the row and approve or return it.
 3. In **My team**, open an employee to see their schedule, time, work and completed audit findings. To try an adjustment, choose an unlocked day with a completed shift. Supervisors send a proposal and Managers can apply a change directly within their reporting line.
 
-For a demo build, leave both Supabase settings unset and run `npm run build:web`. A partial configuration, malformed URL or non-public key type stops the build. The public-key format check does not verify connectivity or permissions. Test those with authorized accounts in a separate environment.
+For a demo build, leave both Supabase settings unset and run `npm run build:demo`. The final check inspects the exported files, including the demo notice, script references and known backend or credential patterns. A partial configuration, malformed URL or non-public key type stops the build. The public-key format check does not verify connectivity or permissions. Test those with authorized accounts in a separate environment.
 
 ## Organization settings
 
 On desktop, select **Owner** in **More → Settings**, then open **Organization** in the sidebar. The [department setup guide](docs/architecture/organization-settings.md) covers business information, logos, departments, employee assignment, scoped restrictions, individual sales access and the source research. A production database is still required for persistent organization settings.
 
-In **Organization → Clock activities**, choose which tags are available and which count as worked time. Break, Special Project, Coaching and Meeting are paid by default. Lunch is unpaid. The [clock and working hours guide](docs/release/organization-hours.md) covers policy changes, schedule corrections, the hours-only manager table and locked results.
+Owners can combine custom access profiles for an employee. Every restriction still applies. The fixed role and current reporting line determine time adjustment authority.
+
+In **Organization → Clock activities**, name activities, choose which tags are available and decide which count toward worked time. Review overtime and night hours on the adjacent tab. Break, Special Project, Coaching and Meeting are paid by default. Lunch is unpaid. The [clock and working hours guide](docs/release/organization-hours.md) covers policy changes, schedule corrections, the hours-only manager table and locked results.
 
 ## Live mode (Supabase)
 
@@ -62,7 +65,11 @@ Use **My team** to open a report's schedule, time, audit findings and assigned w
 
 Open **Payroll audits → Working hours** for an employee's daily hours. Open a date in the grid or schedule to review time and preview a correction. Supervisors submit. Managers in the reporting chain can decide the request or apply a correction directly. Total deductible hours include only late and undertime. Filter up to 31 days by status, time category or clock activity. The pinned table and downloaded spreadsheet show totals for matching dates. Employees can see their own hours from the same tab.
 
-After a connection failure, keep the browser page open. Clock supports up to 24 actions for one interrupted shift and syncs automatically on reconnect. New punches use server time at sync. A punch already received keeps its original timestamp. **Administration → Calendar & pay rules** has future holidays and leave settings. In **Organization**, administrators can configure routes and reminder times for future ordinary requests. Owners can maintain sales territories, quotas and commission rules. Performance reviews have separate employee feedback and publication steps.
+Use **Payroll audits → Team hours** to compare totals or daily rows across employees. Choose up to 366 dates and 50,000 employee-days per report. Sort, filter and export selected time columns. Payroll staff can review correction cases and run fictional provider exercises separately under **Payroll → Payroll review**.
+
+Clock supports up to 24 actions for one interrupted shift and syncs automatically on reconnect in the original session. After reopening, sign in to the same workspace and review any saved actions before retrying. Keep the page open when secure browser storage is unavailable. New punches use server time at sync. A punch already received keeps its original timestamp. **Administration → Calendar & pay rules** has future holidays and leave settings. In **Organization**, administrators can configure routes and reminder times for future ordinary requests. Owners can maintain sales territories, quotas and commission rules. Performance reviews have separate employee feedback and publication steps.
+
+Read the [Philippine rule coverage review](docs/release/ph-readiness.md) before testing a payroll date. Live posting, banking, government filings, external ledger writes and outbound messaging remain disabled for the public demo.
 
 [Review all 23 scan findings](docs/release/workspace-backlog.csv).
 

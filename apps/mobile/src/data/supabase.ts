@@ -2,6 +2,7 @@ import { createClient, type SupabaseClient } from '@supabase/supabase-js';
 import { Platform } from 'react-native';
 
 import './polyfills';
+import { consumeWebCallback } from './recovery';
 import { nativeSessionStorage } from './nativeSessionStorage';
 
 /**
@@ -30,7 +31,9 @@ export function supabase(): SupabaseClient {
       autoRefreshToken: true,
       flowType: Platform.OS === 'web' ? 'implicit' : 'pkce',
       // Email confirmation links land on the web app with the session in the URL.
-      detectSessionInUrl: Platform.OS === 'web',
+      detectSessionInUrl: Platform.OS === 'web'
+        ? (url,params)=>consumeWebCallback(url,params,path=>window.history.replaceState(window.history.state,'',path))
+        : false,
     },
   });
   return client;

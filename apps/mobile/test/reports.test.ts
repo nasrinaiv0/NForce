@@ -39,6 +39,28 @@ describe('attendance reports for everyone, scoped by hierarchy', () => {
     expect(r.availableScopes).not.toContain('org');
   });
 
+  it('removes attendance, shifts and leave detail on transfer even if the team and department do not change',async()=>{
+    as('owner');
+    const id=UserId('u_jordan');
+    await api.updateEmployee(id,{managerId:UserId('u_kenji')});
+    as('supervisor');
+    expect((await api.attendanceReport({scope:'team'})).people.some(r=>r.person.id===id)).toBe(false);
+    expect((await api.teamSchedule('2026-11-23','2026-11-29')).some(r=>r.person.id===id)).toBe(false);
+    const profile=await api.profile(id);
+    expect(profile.attendance).toBeUndefined();
+    expect(profile.leaveCredits).toBeUndefined();
+    expect(profile.leaveHistory).toBeUndefined();
+    as('manager');
+    expect((await api.attendanceReport({scope:'team'})).people.some(r=>r.person.id===id)).toBe(true);
+    as('owner');
+    await api.updateEmployee(id,{managerId:UserId('u_rafael')});
+    as('manager');
+    expect((await api.attendanceReport({scope:'team'})).people.some(r=>r.person.id===id)).toBe(false);
+    expect((await api.profile(id)).attendance).toBeUndefined();
+    as('hr');
+    expect((await api.profile(id)).attendance).toBeDefined();
+  });
+
   it('gives executives organization aggregates without person-level data', async () => {
     as('executive');
     const r = await api.attendanceReport({ scope: 'org' });

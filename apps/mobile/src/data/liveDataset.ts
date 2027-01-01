@@ -23,8 +23,10 @@ import {
 } from '@nforce/core';
 import type { PostgrestError, SupabaseClient } from '@supabase/supabase-js';
 
+import { readReportInputs, type ReportInputs } from './reportTime';
+import { validSchedule } from './personnel';
 import type { Dataset, DirectoryPerson, RequestRecord } from './mockApi';
-import { ApiError, type LeaveBalance, type RequestKind, type RequestPayload } from './types';
+import { ApiError, type LeaveBalance, type RequestKind, type RequestPayload, type WeeklySchedule } from './types';
 
 /**
  * Live data: rows read from Supabase (row-level security already applied, so
@@ -50,6 +52,7 @@ export interface DirectoryRow {
   shift_start: string | null;
   shift_end: string | null;
   rest_days: number[] | null;
+  schedule_history?: WeeklySchedule[] | null;
 }
 export interface EventRow { id: string; user_id: string; type: AttendanceEventType; occurred_at: string; source: AttendanceSource; idempotency_key: string; note: string | null }
 export interface RequestRow { route_mode?: import('@nforce/core').ApprovalRoute; remind_hours?:number;escalate_hours?:number; id: string; requester_id: string; kind: RequestKind; payload: RequestPayload; status: ApprovalStatus; created_at: string }
@@ -63,6 +66,7 @@ export interface DealRow { version?: number; id: string; account_id: string; nam
 export interface AuditRow { id: number | string; actor_id: string | null; action: string; entity: string; data: Record<string, unknown> | null; occurred_at: string }
 
 export interface LiveRows {
+  timeInputs?: ReportInputs;
   directory: readonly DirectoryRow[];
   events: readonly EventRow[];
   requests: readonly RequestRow[];
@@ -127,6 +131,10 @@ export function buildLiveData(rows: LiveRows, ctx: { readonly workspace: Workspa
     // Internal sentinel only; consumers must not display or classify a redacted schedule.
     const [startH, startM] = hm(r.shift_start ?? '00:00');
     const [endH, endM] = hm(r.shift_end ?? '00:00');
+    const history = scheduleAvailable && r.schedule_history;
+    if(history&&(!Array.isArray(history)||!history.length||history.some((p,i)=>!validSchedule(p)||
+       (i===0?!!p.effectiveFrom:!p.effectiveFrom||p.effectiveFrom<=(history[i-1]?.effectiveFrom??'')))))
+      throw new ApiError('invalid','Schedule history unavailable.');
     const night = scheduleAvailable && endH * 60 + endM <= startH * 60 + startM;
     return {
       id: UserId(r.user_id),
@@ -137,6 +145,7 @@ export function buildLiveData(rows: LiveRows, ctx: { readonly workspace: Workspa
       role: isRole(r.role_key) ? r.role_key : 'staff',
       departmentId: (r.department_id ?? UNASSIGNED) as DepartmentId,
       scheduleAvailable,
+      ...(history?{patterns:history}:{}),
       restDays: r.rest_days ?? [],
       shift: { start: [startH, startM], end: [endH, endM], ...(night ? { night: true } : {}) },
       location: r.location,
@@ -240,6 +249,7 @@ export function buildLiveData(rows: LiveRows, ctx: { readonly workspace: Workspa
       organization: { id: organizationId, name: ctx.workspace.name, timeZone: ctx.workspace.timeZone },
       actorId: UserId(ctx.userId),
       people,
+      ...(rows.timeInputs?{timeInputs:rows.timeInputs}:{}),
       offboarded: rows.directory.filter((r) => r.status !== 'active').map((r) => UserId(r.user_id)),
       departments,
       events,
@@ -281,14 +291,26 @@ export function toApiError(error: Pick<PostgrestError, 'code' | 'message'> | { c
 const PAGE = 1000;
 const MAX_ROWS = 50_000;
 
-async function paged<T>(page: (from: number, to: number) => PromiseLike<{ data: T[] | null; error: PostgrestError | null }>): Promise<T[]> {
+// PostgREST can cap a page below the requested size. Advance by the number
+// actually received, reject a changing count and never return a truncated set.
+async function paged<T>(page: (from: number, to: number) => PromiseLike<{ data: T[] | null; error: PostgrestError | null; count?: number | null }>): Promise<T[]> {
   const out: T[] = [];
-  for (let from = 0; ; from += PAGE) {
-    const { data, error } = await page(from, from + PAGE - 1);
+  let total: number | undefined;
+  for (;;) {
+    const from = out.length;
+    const { data, error, count } = await page(from, Math.min(MAX_ROWS, from + PAGE - 1));
     if (error !== null) throw toApiError(error);
+    const size = data?.length ?? 0;
+    if ((count ?? 0) > MAX_ROWS || from + size > MAX_ROWS) throw new ApiError('too_large', 'This view exceeds the record limit.');
+    if (count !== undefined && count !== null) {
+      if (!Number.isSafeInteger(count) || count < from + size || (total !== undefined && total !== count))
+        throw new ApiError('conflict', 'Records changed. Refresh the view.');
+      total = count;
+    }
     out.push(...(data ?? []));
-    if ((data?.length ?? 0) < PAGE) return out;
-    if (out.length >= MAX_ROWS) throw new ApiError('too_large', 'This organization has too much history to load at once.');
+    if (total === undefined ? size < PAGE : out.length === total) return out;
+    if (!size || size > PAGE || (total !== undefined && out.length > total))
+      throw new ApiError('conflict', 'A complete view could not be loaded.');
   }
 }
 
@@ -308,47 +330,76 @@ export async function fetchWorkspaces(client: SupabaseClient): Promise<Workspace
   return (rows ?? []).map((r) => ({ organizationId: r.organization_id, name: r.name, timeZone: r.time_zone, membershipId: r.membership_id, role: isRole(r.role_key) ? r.role_key : 'staff' }));
 }
 
-/** Everything the screens need, limited by the server to what this person may see. */
+export type LiveWindow = { from: DateKey; to: DateKey; requests?: 'approved-time' | 'work-time' };
+
+/** Only include data required for this operation. Server RLS still enforces scope. */
 export async function fetchLiveRows(client: SupabaseClient, organizationId: string, today: DateKey, zone='UTC',
-  include?: readonly (keyof LiveRows)[], subject?: string): Promise<LiveRows> {
+  include?: readonly (keyof LiveRows)[], subject?: string, window?: LiveWindow, reportViewer?:string): Promise<LiveRows> {
   const org = organizationId;
   const needs = (key:keyof LiveRows) => !include || include.includes(key);
   // Keep the directory for reporting relationships. Restrict high-volume
   // records to the requested employee before any page limit applies.
   // Two eight-week windows plus enough context for overnight punches.
-  const eventsSince = instantFromZoned(addDays(today, -7 * 17),0,0,zone).toISOString();
-  const requestsSince = `${addDays(today, -400)}T00:00:00Z`;
-  const [directory, events, requests, steps, sheets, balances, leaveTypes, holidays, workItems, payrollPeriods, deals, accounts, audit] = await Promise.all([
-    paged<DirectoryRow>((a,b) => client.rpc('org_directory', { p_organization_id: org }).order('user_id').range(a,b)),
+  const eventsSince = instantFromZoned(window ? addDays(window.from, -2) : addDays(today, -7 * 17),0,0,zone).toISOString();
+  const eventsUntil = window && instantFromZoned(addDays(window.to, 3),0,0,zone).toISOString();
+  const requestsSince = `${addDays(window?.from ?? today, -400)}T00:00:00Z`;
+  // Bound the history, never the active inbox. Apply the identical predicate
+  // to embedded requests so an old pending item retains its decision steps.
+  const recentOrPending = 'status.eq.pending,created_at.gte.' + requestsSince;
+  const limits = { count: 'exact' } as const;
+  // The clock needs a longer punch history to detect unfinished shifts, but
+  // only calculates corrected totals for its current week.
+  const scope = reportViewer ? {
+    organizationId: org, actor: reportViewer, from: window?.from ?? addDays(today,-7), to: window?.to ?? today, ...(subject ? {subject}:{}),
+  } : undefined;
+  const [directory, extraDays, events, requests, steps, sheets, balances, leaveTypes, holidays, workItems, payrollPeriods, deals, accounts, audit] = await Promise.all([
+    paged<DirectoryRow>((a,b) => client.rpc('schedule_directory', { p_organization_id: org }, limits).order('user_id').range(a,b)),
+    !scope ? [] : paged<unknown>((a,b) => client.rpc('report_time_inputs',{
+      p_organization_id:org,p_actor:scope.actor,p_user_id:subject??null,p_from:scope.from,p_to:scope.to,
+    },limits).order('work_date').order('user_id',{nullsFirst:true}).range(a,b)),
     !needs('events') ? [] : paged<EventRow>((a, b) => {
-      const query = client.from('attendance_events').select('id,user_id,type,occurred_at,source,idempotency_key,note').eq('organization_id', org);
+      const query = client.from('attendance_events').select('id,user_id,type,occurred_at,source,idempotency_key,note',limits).eq('organization_id', org);
+      if(eventsUntil) query.lt('occurred_at',eventsUntil);
       return (subject === undefined ? query : query.eq('user_id', subject)).gte('occurred_at', eventsSince).order('occurred_at').order('id').range(a, b);
     }),
     !needs('requests') ? [] : paged<RequestRow>((a, b) => {
-      const query = client.from('approval_requests').select('id,requester_id,kind,payload,status,created_at,route_mode,remind_hours,escalate_hours').eq('organization_id', org);
-      return (subject === undefined ? query : query.eq('requester_id', subject)).gte('created_at', requestsSince).order('created_at').order('id').range(a, b);
+      const query = client.from('approval_requests').select('id,requester_id,kind,payload,status,created_at,route_mode,remind_hours,escalate_hours',limits).eq('organization_id', org);
+      if(window?.requests) query.in('kind',['leave','day_off','overtime']);
+      if(window?.requests==='approved-time') query.eq('status','approved');
+      if (window?.requests==='approved-time') query.gte('created_at', requestsSince);
+      else query.or(recentOrPending);
+      return (subject === undefined ? query : query.eq('requester_id', subject)).order('created_at').order('id').range(a, b);
     }),
     !needs('steps') ? [] : paged<StepRow>((a, b) => {
-      const query = subject === undefined
-        ? client.from('approval_steps').select('request_id,position,level,approver_id,status,decided_by,decided_at,reason')
-        : client.from('approval_steps').select('request_id,position,level,approver_id,status,decided_by,decided_at,reason,approval_requests!inner(requester_id)')
-          .eq('approval_requests.requester_id',subject);
+      const query = client.from('approval_steps')
+        .select('request_id,position,level,approver_id,status,decided_by,decided_at,reason,approval_requests!inner(requester_id,created_at,status)',limits)
+        .or(recentOrPending,{referencedTable:'approval_requests'});
+      if (subject !== undefined) query.eq('approval_requests.requester_id',subject);
       return query.eq('organization_id', org).order('request_id').order('position').range(a, b);
     }),
     !needs('sheets') ? [] : paged<SheetRow>((a, b) => {
-      const query = client.from('timesheets').select('user_id,period_start,status,version').eq('organization_id', org);
+      const query = client.from('timesheets').select('user_id,period_start,status,version',limits).eq('organization_id', org);
+      if(window) query.gte('period_start',window.from).lt('period_start',addDays(window.to,1));
       return (subject === undefined ? query : query.eq('user_id', subject)).order('period_start').order('user_id').range(a, b);
     }),
     !needs('balances') ? [] : paged<BalanceRow>((a, b) => {
-      const query = client.from('leave_balances').select('user_id,leave_type,available_days,entitled_days').eq('organization_id', org);
+      const query = client.from('leave_balances').select('user_id,leave_type,available_days,entitled_days',limits).eq('organization_id', org);
       return (subject === undefined ? query : query.eq('user_id', subject)).order('user_id').order('leave_type').range(a, b);
     }),
-    !needs('leaveTypes') ? [] : paged<LeaveTypeRow>((a, b) => client.from('leave_types').select('key,name,allow_half_days,min_notice_days,max_consecutive_days,annual_days,version').eq('organization_id', org).order('key').range(a, b)),
-    !needs('holidays') ? [] : paged<HolidayRow>((a, b) => client.from('holidays').select('date,kind,name').eq('organization_id', org).order('date').range(a, b)),
-    !needs('workItems') ? [] : paged<WorkItemRow>((a, b) => client.from('work_items').select('id,assignee_id,created_by,title,status,priority,due').eq('organization_id', org).order('created_at').order('id').range(a, b)),
-    !needs('payrollPeriods') ? [] : paged<{ period_start: string }>((a, b) => client.from('payroll_periods').select('period_start').eq('organization_id', org).order('period_start').range(a, b)),
-    !needs('deals') ? [] : paged<DealRow>((a, b) => client.from('crm_deals').select('id,version,account_id,name,stage,amount_minor,currency,owner_id,close_date').eq('organization_id', org).order('id').range(a, b)),
-    !needs('accounts') ? [] : paged<{ id: string; name: string }>((a, b) => client.from('crm_accounts').select('id,name').eq('organization_id', org).order('id').range(a, b)),
+    !needs('leaveTypes') ? [] : paged<LeaveTypeRow>((a, b) => client.from('leave_types').select('key,name,allow_half_days,min_notice_days,max_consecutive_days,annual_days,version',limits).eq('organization_id', org).order('key').range(a, b)),
+    !needs('holidays') ? [] : paged<HolidayRow>((a,b) => {
+      const query=client.from('holidays').select('date,kind,name',limits).eq('organization_id',org);
+      if(window) query.gte('date',addDays(window.from,-1)).lt('date',addDays(window.to,2));
+      return query.order('date').range(a,b);
+    }),
+    !needs('workItems') ? [] : paged<WorkItemRow>((a, b) => client.from('work_items').select('id,assignee_id,created_by,title,status,priority,due',limits).eq('organization_id', org).order('created_at').order('id').range(a, b)),
+    !needs('payrollPeriods') ? [] : paged<{ period_start: string }>((a,b) => {
+      const query=client.from('payroll_periods').select('period_start',limits).eq('organization_id',org);
+      if(window) query.gte('period_start',window.from).lt('period_start',addDays(window.to,1));
+      return query.order('period_start').range(a,b);
+    }),
+    !needs('deals') ? [] : paged<DealRow>((a, b) => client.from('crm_deals').select('id,version,account_id,name,stage,amount_minor,currency,owner_id,close_date',limits).eq('organization_id', org).order('id').range(a, b)),
+    !needs('accounts') ? [] : paged<{ id: string; name: string }>((a, b) => client.from('crm_accounts').select('id,name',limits).eq('organization_id', org).order('id').range(a, b)),
     !needs('audit') ? [] : single(
       client.from('audit_events').select('id,actor_id,action,entity,data,occurred_at').eq('organization_id', org).order('occurred_at', { ascending: false }).limit(200) as unknown as PromiseLike<{
         data: AuditRow[] | null;
@@ -358,6 +409,7 @@ export async function fetchLiveRows(client: SupabaseClient, organizationId: stri
   ]);
   return {
     directory: directory ?? [],
+    ...(scope ? {timeInputs:readReportInputs(extraDays,scope,new Set(directory.filter(p=>p.status==='active').map(p=>p.user_id)))} : {}),
     events,
     requests,
     steps,

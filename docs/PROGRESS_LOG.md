@@ -1122,3 +1122,172 @@ No independent production review has been recorded. The release owner and organi
 - `supabase/tests/rosterPlanner.test.sql`
 - `supabase/tests/sales_ops.test.sql`
 - `supabase/tests/week_review.test.sql`
+
+## 2027-01-01 20:57 UTC — Organization controls, hours and payroll review
+
+OpenAI Codex for the repository owner on `redesign/manager-workspace`. Parent `9c8b9a4a99dad116220e5b33bf4a230801b2aae8`. No open PR was found for this branch. No issue was supplied. This entry covers one commit with 61 additions and 72 modifications. There are no deletions. The [workspace scan](release/workspace-backlog.csv) tracks requirements 1 and 5–23 across organization administration, workforce management, HR, security, payroll and operations. The release retains the P0 and P1.5 accounting controls.
+
+### Implementation and acceptance
+
+Implemented and verified locally. Hosted migration and production activation remain pending.
+
+- Use the [hours guide](release/organization-hours.md) to configure paid status, stable activity identifiers, names, visibility, regular minutes, overtime and night hours. Check that active tags keep their original status, that drafts survive switching tabs and that earlier weekly patterns and meals retain their effective dates.
+- Compare team totals or daily rows across authorized employees. Validate inclusive filters, selected export columns and an adjustment from a schedule. Supervisors submit. A current in-chain Manager can approve or issue directly. Employees receive their own results. Team responses exclude amounts, private notes and banking data. Shared departments or a prior reviewer assignment alone never grant access.
+- Keep original attendance and corrections separate. Attendance, timesheets and team reports use approved intervals. The daily overtime threshold spans midnight. Night, holiday and rest-day minutes follow the actual local interval or the frozen classification. Deductible time includes only late and undertime.
+- Combine custom profiles, retaining all restrictions. Recheck access after a transfer, login, profile or membership change. Sensitive output and delayed edits are scoped to the current workspace. Diagnostic warnings use fixed categories. Recovery links lose their URL fragments and a reset session cannot open workspaces.
+- Persist pending clock receipts in supported secure browser storage or the native vault. A new session requires manual review. The server timestamps new events on reconnect. An idempotent replay keeps the original timestamp.
+- Review proposed multi-line payroll corrections without changing a released record. The [Philippine evidence review](release/ph-readiness.md) describes the site and calendar checks, held annual exercises and outstanding independent review. A synthetic bank, filing and ledger rehearsal exercises competing claims and lost acknowledgments. Optional notification delivery requires verified private bindings. Neither system has a configured destination.
+
+### Evidence before commit
+
+- `npm run verify` passed type checking, zero-warning lint, 431 mobile tests, 168 core tests and five Node test files. `node --test --test-isolation=none scripts/check-sample.test.cjs scripts/check-web-config.test.cjs scripts/notification-delivery.test.mjs scripts/provider-rehearsal.test.mjs scripts/ph-2316-envelope.test.mjs` counted 21 passing cases in those five files. The combined count is 620. `npm run test:coverage -w @nforce/core` passed with 98.93% line and 91.53% branch coverage.
+- `npm run test:db` applied 77 migrations in disposable PostgreSQL. All 59 SQL test files passed along with five exact P1.5 differential matches, concurrency checks and backup restoration. One fictional overnight shift retained 525 original minutes, a 15-minute approved correction, 540 worked minutes, 420 night minutes and 60 OT minutes. Replay preserved one journal and private release. Transferring the employee removed prior reporting access. Six simulated provider items matched with one recovered bank receipt.
+- `npm run build:demo` produced 74 static files and passed the sample check. `node scripts/check-sample.cjs` rejected a separate simulated-backend export. `npx expo export --platform ios` and `npx expo export --platform android` with separate temporary output directories succeeded. These are JavaScript and asset exports. No signed store build or physical device was tested.
+- From `apps/mobile`, `NFORCE_MEASURE_HOURS=1 ../../node_modules/.bin/vitest run test/teamHours.test.ts --maxWorkers=1 --reporter=verbose` passed. The synthetic calculation, 50,000 daily rows and 1,000-person workbook case took 7.92 seconds on one local run. It excludes network, server execution and browser rendering. Measure real tenant scale in staging.
+- Browser evidence uses isolated loopback Chromium with reduced motion and fictional records. Run each named script with `node scripts/<name>.cjs` as described in the [manager guide](architecture/manager-workspace.md#installation-and-checks). The sample checks passed for `p0-6-browser-smoke`, `working-hours-browser-smoke`, `planner-browser-smoke`, `workforce-browser-smoke`, `desktop-search-browser-smoke`, `approval-routing-browser-smoke`, `performance-browser-smoke`, `sales-ops-browser-smoke`, `organization-browser-smoke`, `identityAccess-browser-smoke`, `peopleOps-browser-smoke`, `operations-browser-smoke`, `organization-hours-browser-smoke`. The separate simulated export passed `clock-reconnect-smoke`, `week-review-browser-smoke` and `recovery-browser-smoke`. Coverage includes 320, 390, 1,440 and 1,512 pixel layouts, keyboard search, label and filter checks, approvals, profile access and downloads. Reproducible local evidence includes `hours-catalog.png`, `hours-thresholds.png`, `hours-comparison.png`, `team-days.xlsx` and `hours-private-review.png`. Screenshots and downloads are excluded from the repository.
+- Regression tests first reproduced incorrect holiday and rest-day totals, lost seconds at night boundaries, delayed demo edits crossing personas and workspace reads during password recovery. The implementation was corrected and the checks passed on rerun. The dependency audit originally reported advisories. Updated locked versions of js-yaml, ua-parser-js and ws. `npm audit --json --ignore-scripts --package-lock-only --registry=https://registry.npmjs.org` then reported zero known vulnerabilities. No direct runtime dependency was added.
+
+### Remaining work and recovery
+
+The ten new SQL files are source only for hosted environments. The database owner must approve and rehearse the upgrade and restore, then verify hosted identity, revocation and access across separate tenants. Device accessibility, sign-in, native recovery and production load remain unverified. Payroll, accounting and counsel must independently validate applicable rules. The January 1 through November 24, 2026 posting evidence range remains in place. No provider, filing, settlement, external ledger writer, message delivery job or production payroll is active. No independent production sign-off has been recorded.
+
+See the [operations guide](release/workspace-operations.md) for the static demo check, worker settings, monitoring and recovery. Restore the prior static release if needed. For a hosted incident stop writes, preserve immutable receipts, verify a separate restore and reconcile outstanding decisions before resuming. No change to repository protections, CI configuration or the main branch is included.
+
+### Added files
+
+- `apps/mobile/src/components/NotificationDelivery.tsx`
+- `apps/mobile/src/components/PayrollCorrections.tsx`
+- `apps/mobile/src/components/PayrollReadiness.tsx`
+- `apps/mobile/src/components/ProviderRehearsal.tsx`
+- `apps/mobile/src/components/TeamHours.tsx`
+- `apps/mobile/src/data/demoCorrections.ts`
+- `apps/mobile/src/data/notificationDelivery.ts`
+- `apps/mobile/src/data/payrollCorrections.ts`
+- `apps/mobile/src/data/payrollReadiness.ts`
+- `apps/mobile/src/data/providerRehearsal.ts`
+- `apps/mobile/src/data/reportTime.ts`
+- `apps/mobile/src/data/sessionOperation.ts`
+- `apps/mobile/src/data/teamHours.ts`
+- `apps/mobile/src/data/webClockStorage.ts`
+- `apps/mobile/test/activityCatalog.test.ts`
+- `apps/mobile/test/clockRecovery.test.ts`
+- `apps/mobile/test/clockRecoveryNative.test.ts`
+- `apps/mobile/test/clockRecoveryWeb.test.ts`
+- `apps/mobile/test/effectiveSchedules.test.ts`
+- `apps/mobile/test/notificationDelivery.test.ts`
+- `apps/mobile/test/payrollCorrections.test.ts`
+- `apps/mobile/test/payrollReadiness.test.ts`
+- `apps/mobile/test/providerRehearsal.test.ts`
+- `apps/mobile/test/reportTime.test.ts`
+- `apps/mobile/test/roleProfilesMulti.test.ts`
+- `apps/mobile/test/sessionOperation.test.ts`
+- `apps/mobile/test/teamHours.test.ts`
+- `docs/release/ph-readiness.md`
+- `docs/release/workspace-operations.md`
+- `scripts/check-sample.cjs`
+- `scripts/check-sample.test.cjs`
+- `scripts/notification-delivery.mjs`
+- `scripts/notification-delivery.test.mjs`
+- `scripts/organization-hours-browser-smoke.cjs`
+- `scripts/provider-rehearsal.mjs`
+- `scripts/provider-rehearsal.test.mjs`
+- `scripts/provider-roundtrip.mjs`
+- `scripts/recovery-browser-smoke.cjs`
+- `supabase/migrations/20270101000000_effective_schedules.sql`
+- `supabase/migrations/20270101010000_activity_catalog.sql`
+- `supabase/migrations/20270101020000_team_hours.sql`
+- `supabase/migrations/20270101050000_access_profiles.sql`
+- `supabase/migrations/20270101060000_notification_delivery.sql`
+- `supabase/migrations/20270101070000_payroll_corrections.sql`
+- `supabase/migrations/20270101080000_ph_rule_coverage.sql`
+- `supabase/migrations/20270101090000_provider_rehearsal.sql`
+- `supabase/migrations/20270101100000_reporting_privacy.sql`
+- `supabase/migrations/20270101110000_time_report_inputs.sql`
+- `supabase/tests/access_profiles_multi.test.sql`
+- `supabase/tests/close_helpers.sql`
+- `supabase/tests/close_seed.sql`
+- `supabase/tests/close_verify.sql`
+- `supabase/tests/effective_schedules.test.sql`
+- `supabase/tests/notification_delivery.test.sql`
+- `supabase/tests/payroll_corrections.test.sql`
+- `supabase/tests/payroll_week_evidence.sql`
+- `supabase/tests/ph_rule_coverage.test.sql`
+- `supabase/tests/provider_race_seed.sql`
+- `supabase/tests/provider_rehearsal_fixture.sql`
+- `supabase/tests/provider_rehearsal.test.sql`
+- `supabase/tests/reporting_privacy.test.sql`
+
+### Modified files
+
+- `apps/mobile/src/app/_layout.tsx`
+- `apps/mobile/src/app/(tabs)/clock/index.tsx`
+- `apps/mobile/src/app/(tabs)/more/notifications.tsx`
+- `apps/mobile/src/app/(tabs)/more/organization.tsx`
+- `apps/mobile/src/app/(tabs)/more/payroll-audits.tsx`
+- `apps/mobile/src/app/(tabs)/more/payroll.tsx`
+- `apps/mobile/src/app/(tabs)/more/reports.tsx`
+- `apps/mobile/src/app/employee-form.tsx`
+- `apps/mobile/src/components/AccountingReview.tsx`
+- `apps/mobile/src/components/ActivityPolicy.tsx`
+- `apps/mobile/src/components/ClockQueue.tsx`
+- `apps/mobile/src/components/ClockSync.tsx`
+- `apps/mobile/src/components/DirectoryBatchPanel.tsx`
+- `apps/mobile/src/components/EmployeeSchedule.tsx`
+- `apps/mobile/src/components/HourDetail.tsx`
+- `apps/mobile/src/components/HoursTable.tsx`
+- `apps/mobile/src/components/Invitations.tsx`
+- `apps/mobile/src/components/MyTeam.tsx`
+- `apps/mobile/src/components/ReportTasks.tsx`
+- `apps/mobile/src/components/RoleProfiles.tsx`
+- `apps/mobile/src/components/TableTools.tsx`
+- `apps/mobile/src/components/TimeWorkspace.tsx`
+- `apps/mobile/src/data/clockRecovery.ts`
+- `apps/mobile/src/data/demoHours.ts`
+- `apps/mobile/src/data/employeeInvitations.ts`
+- `apps/mobile/src/data/hourLedger.ts`
+- `apps/mobile/src/data/hourQueries.ts`
+- `apps/mobile/src/data/liveApi.ts`
+- `apps/mobile/src/data/liveDataset.ts`
+- `apps/mobile/src/data/mockApi.ts`
+- `apps/mobile/src/data/personnel.ts`
+- `apps/mobile/src/data/queries.ts`
+- `apps/mobile/src/data/recovery.ts`
+- `apps/mobile/src/data/resource.ts`
+- `apps/mobile/src/data/roleProfiles.ts`
+- `apps/mobile/src/data/rosterPlannerDemo.ts`
+- `apps/mobile/src/data/rosterPlannerQueries.ts`
+- `apps/mobile/src/data/supabase.ts`
+- `apps/mobile/src/data/types.ts`
+- `apps/mobile/src/data/workforceQueries.ts`
+- `apps/mobile/src/i18n/en.ts`
+- `apps/mobile/src/i18n/es.ts`
+- `apps/mobile/src/i18n/fil.ts`
+- `apps/mobile/src/i18n/hours.ts`
+- `apps/mobile/src/state/backend.ts`
+- `apps/mobile/test/hierarchy.test.ts`
+- `apps/mobile/test/hourLedger.test.ts`
+- `apps/mobile/test/live.test.ts`
+- `apps/mobile/test/people.test.ts`
+- `apps/mobile/test/recovery.test.ts`
+- `apps/mobile/test/reports.test.ts`
+- `docs/architecture/manager-workspace.md`
+- `docs/architecture/organization-settings.md`
+- `docs/PROGRESS_LOG.md`
+- `docs/release/organization-hours.md`
+- `docs/release/workspace-backlog.csv`
+- `package-lock.json`
+- `package.json`
+- `packages/core/src/access/policy.ts`
+- `packages/core/src/pay/classify.ts`
+- `packages/core/src/reports/attendance.ts`
+- `packages/core/test/pay.test.ts`
+- `packages/core/test/policy.test.ts`
+- `packages/core/test/timesheet.test.ts`
+- `README.md`
+- `scripts/clock-reconnect-smoke.cjs`
+- `scripts/test-db.sh`
+- `scripts/week-review-browser-smoke.cjs`
+- `supabase/tests/clock_activities.test.sql`
+- `supabase/tests/daily_working_hours.test.sql`
+- `supabase/tests/foundation.test.sql`
+- `supabase/tests/payroll_posting.test.sql`

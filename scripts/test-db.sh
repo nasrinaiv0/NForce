@@ -51,6 +51,13 @@ for f in "$ROOT"/supabase/tests/*.test.sql; do
   "${PSQL[@]}" -f "$f" 2>&1 | sed -n 's/.*NOTICE:  //p; /ERROR/p'
 done
 
+# Exercise the provider contract on a private copy before any committed fixtures.
+echo "running isolated provider round trip"
+"${RUN_AS[@]}" "$PGBIN/createdb" -h "$WORK" -p "$PORT" -U postgres -T postgres nforce_provider_fixture
+"${RUN_AS[@]}" "$PGBIN/psql" -h "$WORK" -p "$PORT" -U postgres -d nforce_provider_fixture -X -q -v ON_ERROR_STOP=1 \
+  -f "$ROOT/supabase/tests/provider_race_seed.sql" >/dev/null
+node "$ROOT/scripts/provider-roundtrip.mjs" "$PGBIN/psql" "$WORK" "$PORT"
+
 # P0.3 two-connection contention test. Same throwaway socket only; no remote URL.
 echo "running P0.3 independent-connection contention"
 "${PSQL[@]}" -f "$ROOT/supabase/tests/p0_3_fixture.sql" >/dev/null
@@ -125,6 +132,8 @@ test "$(grep -h -c P14_MATERNITY_OK "$WORK"/maternity-*.log | awk '{n+=$1} END{p
 # Local-only recovery rehearsal. Source and destination use the same throwaway
 # socket and role catalog. Never read environment-supplied database URLs.
 echo "running synthetic backup and restore"
+echo "closing a corrected overnight shift through private payroll release"
+"${PSQL[@]}" -f "$ROOT/supabase/tests/close_seed.sql" >/dev/null
 "${PSQL[@]}" -f "$ROOT/supabase/tests/recovery_seed.sql" >/dev/null
 "${PSQL[@]}" -At -f "$ROOT/supabase/tests/recovery_inventory.sql" >"$WORK/source.inventory"
 LOCAL_DB=(-h "$WORK" -p "$PORT" -U postgres)
@@ -135,4 +144,5 @@ RESTORED=("${RUN_AS[@]}" "$PGBIN/psql" "${LOCAL_DB[@]}" -d recovery_copy -X -q -
 "${RESTORED[@]}" -At -f "$ROOT/supabase/tests/recovery_inventory.sql" >"$WORK/restored.inventory"
 cmp "$WORK/source.inventory" "$WORK/restored.inventory"
 "${RESTORED[@]}" -f "$ROOT/supabase/tests/recovery_verify.sql" >/dev/null
+"${RESTORED[@]}" -f "$ROOT/supabase/tests/close_verify.sql" >/dev/null
 echo "database tests passed"

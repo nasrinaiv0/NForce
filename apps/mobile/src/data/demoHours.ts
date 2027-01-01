@@ -13,6 +13,8 @@ import {
   defaultHoursRule,
   effectiveSpans,
   hoursConfig,
+  validActivityChange,
+  workThresholds,
   isPaid,
   readLedger,
   readTags,
@@ -49,7 +51,7 @@ type Context = {
   events: (id: UserId) => readonly AttendanceEvent[];
   startUnpaid: (key: string, at: string) => void;
 };
-type Marker = { clockIn: string; tag: Activity; key: string; paid: boolean; at: string };
+type Marker = { label?: string; clockIn: string; tag: Activity; key: string; paid: boolean; at: string };
 const denied = () => new ApiError('forbidden', 'Time data unavailable.');
 const conflict = () => new ApiError('conflict', 'The clock or activity changed. Refresh and try again.');
 const monday = (d: DateKey) => addDays(d, 1 - isoWeekday(d));
@@ -65,7 +67,7 @@ export function createDemoHours(src: Context) {
   function history(id: UserId, s: WorkSession): TagHistory['items'] {
     const list = (marks.get(id) ?? []).filter((m) => m.clockIn === s.clockIn);
     const result: TagHistory['items'] = [{ at: s.clockIn, tag: 'work', paid: true }];
-    for (const m of list) result.push({ at: m.at, tag: m.tag, paid: m.paid });
+    for (const m of list) result.push({ at: m.at, tag: m.tag, paid: m.paid, ...(m.label ? { label: m.label } : {}) });
     for (const b of s.breaks) {
       if (!list.some((m) => !m.paid && m.at === b.start)) {
         const seed = src
@@ -133,7 +135,7 @@ export function createDemoHours(src: Context) {
       for (const [i, m] of items.entries()) {
         const until = new Date(Math.min(Date.parse(items[i + 1]?.at ?? end), Date.parse(end))).toISOString();
         if (m.tag !== 'work' && Date.parse(m.at) < Date.parse(until))
-          tags.push({ start: m.at, end: until, tag: m.tag, paid: m.paid });
+          tags.push({ start: m.at, end: until, tag: m.tag, paid: m.paid, ...(m.label ? { label: m.label } : {}) });
       }
     }
     const adjustments = entries
@@ -169,11 +171,26 @@ export function createDemoHours(src: Context) {
     async saveHoursSettings(version, rule) {
       src.allow('admin');
       if (latest().version !== version) throw new ApiError('conflict', 'Refresh organization settings first.');
-      const conf = hoursConfig.safeParse({ version: version + 1, rule, effective: today() });
-      if (!conf.success) throw new ApiError('invalid', 'Check activity rules and time thresholds.');
+      const conf = hoursConfig.safeParse({ version: version + 1, rule, effective: addDays(today(), 1) });
+      if (!conf.success || !validActivityChange(latest().rule, conf.data.rule))
+        throw new ApiError('invalid', 'Check activity rules and time thresholds.');
       versions.push(conf.data);
       src.audit('time.policy_updated', String(version + 1));
       return hoursConfig.parse(conf.data);
+    },
+    async saveWorkThresholds(version, thresholds) {
+      src.allow('admin');
+      if (latest().version !== version) throw new ApiError('conflict', 'Refresh organization settings first.');
+      const parsed = workThresholds.safeParse(thresholds);
+      if (!parsed.success) throw new ApiError('invalid', 'Check time thresholds.');
+      const conf = hoursConfig.parse({
+        version: version + 1,
+        rule: { ...latest().rule, ...parsed.data },
+        effective: addDays(today(), 1),
+      });
+      versions.push(conf);
+      src.audit('time.thresholds_updated', String(version + 1));
+      return hoursConfig.parse(conf);
     },
     async clockActivities() {
       return tagHistory();
@@ -211,7 +228,7 @@ export function createDemoHours(src: Context) {
       if (prev && (prev.tag === tag || Date.parse(at) < Date.parse(prev.at))) throw conflict();
       const paid = isPaid(tag, latest().rule);
       if (!paid) src.startUnpaid(key, at);
-      items.push({ clockIn: s.clockIn, tag, at, paid, key });
+      items.push({ clockIn: s.clockIn, tag, at, paid, key, label: latest().rule.labels?.[tag] });
       marks.set(p.id, items);
       src.audit('attendance.tag', tag);
     },
@@ -246,6 +263,8 @@ export function createDemoHours(src: Context) {
   };
   return {
     api,
+    ruleFor,
+    labels: () => ({ ...latest().rule.labels }),
     paidLunchOn: (date: DateKey) => isPaid('lunch', ruleFor(date)),
     checkKey(id: UserId, key: string) {
       if (marks.get(id)?.some((m) => m.key === key)) throw conflict();

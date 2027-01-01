@@ -860,7 +860,7 @@ export const en = {
   'people.invites.failed': 'This invitation is no longer available or your access has changed. Refresh and try again.',
   'people.schedule.edit': 'Edit schedule',
   'people.schedule.publish': 'Publish schedule',
-  'people.schedule.help': 'Weekly shift in {zone}. Publishing updates the employee’s schedule immediately.',
+  'people.schedule.help': 'Weekly shift in {zone}. Changes begin on the selected work date. Earlier shifts keep their schedule.',
   'people.schedule.start': 'Start (HH:MM)',
   'people.schedule.end': 'End (HH:MM)',
   'people.schedule.overnight': 'Ends the next day',
